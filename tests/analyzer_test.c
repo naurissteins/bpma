@@ -253,6 +253,30 @@ static void test_finalization_boundaries(void) {
 		"complete hop was not emitted");
 }
 
+static void test_periodicity_finalization_boundary(void) {
+	enum {
+		PERIODICITY_SAMPLE_COUNT = 256 + 126 * 64,
+	};
+	float samples[PERIODICITY_SAMPLE_COUNT] = {0};
+	struct bpma_analyzer *analyzer = NULL;
+
+	expect(bpma_analyzer_create(UINT32_C(8000), NULL, NULL, &analyzer) ==
+			BPMA_ANALYZER_OK,
+		"periodicity-boundary analyzer creation failed");
+	if (analyzer == NULL) {
+		return;
+	}
+	expect(bpma_analyzer_push(analyzer, samples,
+		       sizeof(samples) / sizeof(samples[0])) ==
+			BPMA_ANALYZER_OK,
+		"periodicity-boundary push failed");
+	expect(bpma_analyzer_frame_count(analyzer) == UINT64_C(127),
+		"periodicity-boundary frame count was incorrect");
+	expect(bpma_analyzer_finish(analyzer) == BPMA_ANALYZER_OK,
+		"maximum-lag overlap failed analyzer finalization");
+	bpma_analyzer_destroy(analyzer);
+}
+
 static void test_lifecycle_and_arguments(void) {
 	struct bpma_analyzer *analyzer = NULL;
 	float sample = 0.0F;
@@ -320,6 +344,7 @@ int main(void) {
 	test_frame_selection();
 	test_chunk_invariance();
 	test_finalization_boundaries();
+	test_periodicity_finalization_boundary();
 	test_lifecycle_and_arguments();
 	test_spectrum_failure();
 

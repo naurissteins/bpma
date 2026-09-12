@@ -3,6 +3,7 @@
 #include "analysis/condition.h"
 #include "analysis/onset.h"
 #include "analysis/spectrum.h"
+#include "analysis/tempo.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@ enum analyzer_state {
 struct bpma_analyzer {
 	struct bpma_spectrum *spectrum;
 	struct bpma_onset *onset;
+	struct bpma_tempo *tempo;
 	float *frame;
 	float *conditioned_envelope;
 	size_t frame_size;
@@ -117,6 +119,24 @@ enum bpma_analyzer_status bpma_analyzer_create(uint32_t sample_rate,
 		free(analyzer->frame);
 		free(analyzer);
 		return onset_status == BPMA_ONSET_OUT_OF_MEMORY
+			       ? BPMA_ANALYZER_OUT_OF_MEMORY
+			       : BPMA_ANALYZER_ANALYSIS_FAILED;
+	}
+
+	const struct bpma_tempo_config tempo_config = {
+		.sample_rate = sample_rate,
+		.hop_size = analyzer->hop_size,
+		.minimum_bpm = BPMA_TEMPO_DEFAULT_MINIMUM_BPM,
+		.maximum_bpm = BPMA_TEMPO_DEFAULT_MAXIMUM_BPM,
+	};
+	const enum bpma_tempo_status tempo_status =
+		bpma_tempo_create(&tempo_config, &analyzer->tempo);
+	if (tempo_status != BPMA_TEMPO_OK) {
+		bpma_onset_destroy(analyzer->onset);
+		bpma_spectrum_destroy(analyzer->spectrum);
+		free(analyzer->frame);
+		free(analyzer);
+		return tempo_status == BPMA_TEMPO_OUT_OF_MEMORY
 			       ? BPMA_ANALYZER_OUT_OF_MEMORY
 			       : BPMA_ANALYZER_ANALYSIS_FAILED;
 	}
@@ -261,6 +281,18 @@ enum bpma_analyzer_status bpma_analyzer_finish(struct bpma_analyzer *analyzer) {
 		analyzer->state = ANALYZER_FAILED;
 		return BPMA_ANALYZER_ANALYSIS_FAILED;
 	}
+	if (envelope_count > 0) {
+		const enum bpma_tempo_status tempo_status =
+			bpma_tempo_score(analyzer->tempo,
+				analyzer->conditioned_envelope, envelope_count);
+		if (tempo_status != BPMA_TEMPO_OK &&
+			tempo_status != BPMA_TEMPO_INSUFFICIENT_DATA) {
+			free(analyzer->conditioned_envelope);
+			analyzer->conditioned_envelope = NULL;
+			analyzer->state = ANALYZER_FAILED;
+			return BPMA_ANALYZER_ANALYSIS_FAILED;
+		}
+	}
 
 	analyzer->conditioned_count = envelope_count;
 	analyzer->buffered_samples = 0;
@@ -334,6 +366,7 @@ void bpma_analyzer_destroy(struct bpma_analyzer *analyzer) {
 	free(analyzer->frame);
 	free(analyzer->conditioned_envelope);
 	bpma_onset_destroy(analyzer->onset);
+	bpma_tempo_destroy(analyzer->tempo);
 	bpma_spectrum_destroy(analyzer->spectrum);
 	free(analyzer);
 }
