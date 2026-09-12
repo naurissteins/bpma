@@ -12,6 +12,9 @@ enum {
 struct bpma_audio_file {
     SNDFILE *handle;
     struct bpma_audio_info info;
+    uint64_t frames_read;
+    bool reached_eof;
+    bool read_failed;
 };
 
 static void set_error(char *error, size_t capacity, const char *message)
@@ -26,12 +29,12 @@ static void set_error(char *error, size_t capacity, const char *message)
     }
 }
 
-static void set_decoder_error(char *error, size_t capacity)
+static void set_decoder_error(SNDFILE *handle, const char *prefix, char *error, size_t capacity)
 {
-    const char *detail = sf_strerror(NULL);
+    const char *detail = sf_strerror(handle);
 
     if (detail == NULL || detail[0] == '\0') {
-        set_error(error, capacity, "could not open audio file");
+        set_error(error, capacity, prefix);
         return;
     }
 
@@ -39,7 +42,7 @@ static void set_decoder_error(char *error, size_t capacity)
         return;
     }
 
-    const int written = snprintf(error, capacity, "could not open audio file: %s", detail);
+    const int written = snprintf(error, capacity, "%s: %s", prefix, detail);
     if (written < 0) {
         error[0] = '\0';
     }
@@ -88,7 +91,7 @@ enum bpma_audio_open_status bpma_audio_file_open(const char *path,
     SF_INFO decoder_info = {0};
     SNDFILE *handle = sf_open(path, SFM_READ, &decoder_info);
     if (handle == NULL) {
-        set_decoder_error(error, error_capacity);
+        set_decoder_error(NULL, "could not open audio file", error, error_capacity);
         return BPMA_AUDIO_OPEN_FAILED;
     }
 
@@ -126,6 +129,102 @@ const struct bpma_audio_info *bpma_audio_file_info(const struct bpma_audio_file 
     }
 
     return &file->info;
+}
+
+static bool prepare_read(const struct bpma_audio_file *file, const float *samples,
+                         size_t sample_capacity, size_t *out_frame_count, sf_count_t *out_requested,
+                         char *error, size_t error_capacity)
+{
+    if (out_frame_count == NULL) {
+        set_error(error, error_capacity, "decoded frame output pointer is required");
+        return false;
+    }
+
+    *out_frame_count = 0;
+    if (file == NULL || samples == NULL) {
+        set_error(error, error_capacity, "audio file and sample buffer are required");
+        return false;
+    }
+
+    const size_t channel_count = (size_t)file->info.channel_count;
+    if (sample_capacity == 0 || sample_capacity % channel_count != 0) {
+        set_error(error, error_capacity, "sample capacity must contain complete audio frames");
+        return false;
+    }
+
+    const size_t frame_capacity = sample_capacity / channel_count;
+    if ((uintmax_t)frame_capacity > (uintmax_t)SF_COUNT_MAX) {
+        set_error(error, error_capacity, "requested audio frame count is too large");
+        return false;
+    }
+
+    *out_requested = (sf_count_t)frame_capacity;
+    return true;
+}
+
+enum bpma_audio_read_status bpma_audio_file_read(struct bpma_audio_file *file, float *samples,
+                                                 size_t sample_capacity, size_t *out_frame_count,
+                                                 char *error, size_t error_capacity)
+{
+    sf_count_t requested = 0;
+    if (!prepare_read(file, samples, sample_capacity, out_frame_count, &requested, error,
+                      error_capacity)) {
+        return BPMA_AUDIO_READ_INVALID_ARGUMENT;
+    }
+
+    if (file->read_failed) {
+        set_error(error, error_capacity, "audio decoder is in a failed state");
+        return BPMA_AUDIO_READ_FAILED;
+    }
+
+    if (file->reached_eof) {
+        set_error(error, error_capacity, "");
+        return BPMA_AUDIO_READ_EOF;
+    }
+
+    const sf_count_t decoded = sf_readf_float(file->handle, samples, requested);
+    const int decoder_error = sf_error(file->handle);
+
+    if (decoded < 0 || decoded > requested) {
+        file->read_failed = true;
+        set_error(error, error_capacity, "audio decoder returned an invalid frame count");
+        return BPMA_AUDIO_READ_FAILED;
+    }
+
+    if (decoder_error != SF_ERR_NO_ERROR) {
+        file->read_failed = true;
+        set_decoder_error(file->handle, "could not decode audio file", error, error_capacity);
+        return BPMA_AUDIO_READ_FAILED;
+    }
+
+    const uint64_t decoded_frames = (uint64_t)decoded;
+    if (UINT64_MAX - file->frames_read < decoded_frames) {
+        file->read_failed = true;
+        set_error(error, error_capacity, "decoded audio frame count overflowed");
+        return BPMA_AUDIO_READ_FAILED;
+    }
+
+    const uint64_t total_frames = file->frames_read + decoded_frames;
+    if (decoded < requested && total_frames < file->info.frame_count) {
+        file->read_failed = true;
+        set_error(error, error_capacity, "audio file ended before its advertised frame count");
+        return BPMA_AUDIO_READ_FAILED;
+    }
+
+    file->frames_read = total_frames;
+    *out_frame_count = (size_t)decoded;
+    set_error(error, error_capacity, "");
+
+    if (decoded < requested) {
+        file->reached_eof = true;
+    }
+
+    return decoded == 0 ? BPMA_AUDIO_READ_EOF : BPMA_AUDIO_READ_DATA;
+}
+
+uint64_t bpma_audio_file_frames_read(const struct bpma_audio_file *file)
+{
+    return file == NULL ? 0 : file->frames_read;
 }
 
 bool bpma_audio_file_close(struct bpma_audio_file *file)
