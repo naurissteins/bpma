@@ -2,13 +2,36 @@
 
 #include "audio/file.h"
 
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum {
     BPMA_EXIT_ERROR = 1,
     BPMA_EXIT_USAGE = 2,
 };
+
+enum {
+    BPMA_DECODE_BLOCK_FRAMES = 4096,
+};
+
+static void print_error(const char *message)
+{
+    fputs("bpma: ", stderr);
+    fputs(message, stderr);
+    fputc('\n', stderr);
+}
+
+static int close_after_error(struct bpma_audio_file *audio_file, const char *message)
+{
+    print_error(message);
+    if (!bpma_audio_file_close(audio_file)) {
+        print_error("could not close audio file");
+    }
+
+    return BPMA_EXIT_ERROR;
+}
 
 static void print_help(FILE *stream)
 {
@@ -19,6 +42,69 @@ static void print_help(FILE *stream)
           "\n"
           "Audio analysis is not implemented in this bootstrap build.\n",
           stream);
+}
+
+static enum bpma_audio_read_status decode_all(struct bpma_audio_file *file, float *samples,
+                                              size_t sample_capacity, char *error,
+                                              size_t error_capacity)
+{
+    for (;;) {
+        size_t frame_count = 0;
+        const enum bpma_audio_read_status status = bpma_audio_file_read(
+            file, samples, sample_capacity, &frame_count, error, error_capacity);
+
+        if (status != BPMA_AUDIO_READ_DATA) {
+            return status;
+        }
+    }
+}
+
+static int decode_audio_file(const char *path)
+{
+    struct bpma_audio_file *audio_file = NULL;
+    char error[256] = {0};
+    const enum bpma_audio_open_status open_status =
+        bpma_audio_file_open(path, &audio_file, error, sizeof(error));
+
+    if (open_status != BPMA_AUDIO_OPEN_OK) {
+        print_error(error[0] == '\0' ? "could not open audio file" : error);
+        return BPMA_EXIT_ERROR;
+    }
+
+    const struct bpma_audio_info *info = bpma_audio_file_info(audio_file);
+    const size_t channel_count = info == NULL ? 0 : (size_t)info->channel_count;
+
+    if (channel_count == 0 || channel_count > SIZE_MAX / BPMA_DECODE_BLOCK_FRAMES) {
+        return close_after_error(audio_file, "audio channel count is too large");
+    }
+
+    const size_t sample_capacity = channel_count * BPMA_DECODE_BLOCK_FRAMES;
+    if (sample_capacity > SIZE_MAX / sizeof(float)) {
+        return close_after_error(audio_file, "audio decode buffer size overflowed");
+    }
+
+    float *samples = malloc(sample_capacity * sizeof(*samples));
+    if (samples == NULL) {
+        return close_after_error(audio_file, "could not allocate audio decode buffer");
+    }
+
+    const enum bpma_audio_read_status read_status =
+        decode_all(audio_file, samples, sample_capacity, error, sizeof(error));
+    free(samples);
+    const bool closed = bpma_audio_file_close(audio_file);
+
+    if (read_status != BPMA_AUDIO_READ_EOF) {
+        print_error(error[0] == '\0' ? "could not decode audio file" : error);
+        return BPMA_EXIT_ERROR;
+    }
+
+    if (!closed) {
+        print_error("could not close audio file");
+        return BPMA_EXIT_ERROR;
+    }
+
+    print_error("audio file decoded successfully; BPM analysis is not implemented yet");
+    return BPMA_EXIT_ERROR;
 }
 
 int main(int argc, char *argv[])
@@ -39,23 +125,5 @@ int main(int argc, char *argv[])
         return BPMA_EXIT_USAGE;
     }
 
-    struct bpma_audio_file *audio_file = NULL;
-    char error[256] = {0};
-    const enum bpma_audio_open_status open_status =
-        bpma_audio_file_open(argv[1], &audio_file, error, sizeof(error));
-
-    if (open_status != BPMA_AUDIO_OPEN_OK) {
-        fputs("bpma: ", stderr);
-        fputs(error[0] == '\0' ? "could not open audio file" : error, stderr);
-        fputc('\n', stderr);
-        return BPMA_EXIT_ERROR;
-    }
-
-    if (!bpma_audio_file_close(audio_file)) {
-        fputs("bpma: could not close audio file\n", stderr);
-        return BPMA_EXIT_ERROR;
-    }
-
-    fputs("bpma: audio file is valid; BPM analysis is not implemented yet\n", stderr);
-    return BPMA_EXIT_ERROR;
+    return decode_audio_file(argv[1]);
 }
