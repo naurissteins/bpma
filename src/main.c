@@ -1,5 +1,7 @@
 #include "config.h"
 
+#include "audio/file.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -37,6 +39,23 @@ int main(int argc, char *argv[])
         return BPMA_EXIT_USAGE;
     }
 
-    fputs("bpma: audio analysis is not implemented yet\n", stderr);
+    struct bpma_audio_file *audio_file = NULL;
+    char error[256] = {0};
+    const enum bpma_audio_open_status open_status =
+        bpma_audio_file_open(argv[1], &audio_file, error, sizeof(error));
+
+    if (open_status != BPMA_AUDIO_OPEN_OK) {
+        fputs("bpma: ", stderr);
+        fputs(error[0] == '\0' ? "could not open audio file" : error, stderr);
+        fputc('\n', stderr);
+        return BPMA_EXIT_ERROR;
+    }
+
+    if (!bpma_audio_file_close(audio_file)) {
+        fputs("bpma: could not close audio file\n", stderr);
+        return BPMA_EXIT_ERROR;
+    }
+
+    fputs("bpma: audio file is valid; BPM analysis is not implemented yet\n", stderr);
     return BPMA_EXIT_ERROR;
 }

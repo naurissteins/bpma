@@ -11,6 +11,7 @@ project(
 )
 
 cc = meson.get_compiler('c')
+sndfile_dependency = dependency('sndfile', version: '>=1.2.0')
 
 warning_arguments = [
   '-Wconversion',
@@ -34,12 +35,36 @@ configure_file(
   configuration: version_configuration,
 )
 
+project_includes = include_directories('.', 'src')
+
+bpma_core = static_library(
+  'bpma-core',
+  'src/audio/file.c',
+  dependencies: sndfile_dependency,
+  include_directories: project_includes,
+)
+
+bpma_core_dependency = declare_dependency(
+  dependencies: sndfile_dependency,
+  include_directories: project_includes,
+  link_with: bpma_core,
+)
+
 bpma = executable(
   'bpma',
   'src/main.c',
-  include_directories: include_directories('.'),
+  dependencies: bpma_core_dependency,
   install: true,
 )
 
 test('cli-help', bpma, args: ['--help'], suite: 'cli')
 test('cli-version', bpma, args: ['--version'], suite: 'cli')
+
+audio_file_test = executable(
+  'audio-file-test',
+  'tests/audio_file_test.c',
+  c_args: ['-D_POSIX_C_SOURCE=200809L'],
+  dependencies: bpma_core_dependency,
+)
+
+test('audio-file', audio_file_test, suite: 'audio')
