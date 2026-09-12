@@ -20,7 +20,9 @@ static const double TEST_PI = 3.14159265358979323846264338327950288;
 
 struct flux_capture {
 	float values[TEST_ENVELOPE_CAPACITY];
+	float conditioned[TEST_ENVELOPE_CAPACITY];
 	size_t count;
+	struct bpma_signal_quality quality;
 };
 
 static unsigned int failures;
@@ -74,6 +76,23 @@ static bool analyze(const float *samples, const size_t *chunk_sizes,
 		capture->count = 0;
 		success = bpma_analyzer_frame_count(analyzer) == 0;
 	}
+	if (success) {
+		size_t conditioned_count = 0;
+		const float *conditioned =
+			bpma_analyzer_conditioned_onset_envelope(
+				analyzer, &conditioned_count);
+		if (conditioned_count != envelope_count ||
+			(conditioned == NULL && conditioned_count > 0)) {
+			success = false;
+		} else if (conditioned != NULL) {
+			memcpy(capture->conditioned, conditioned,
+				conditioned_count * sizeof(*conditioned));
+		}
+	}
+	if (success) {
+		success = bpma_analyzer_signal_quality(
+			analyzer, &capture->quality);
+	}
 
 	bpma_analyzer_destroy(analyzer);
 	return success;
@@ -110,7 +129,12 @@ static void test_stationary_tone(void) {
 		expect(isfinite(capture.values[index]) &&
 				capture.values[index] < 1.0e-5F,
 			"stationary tone did not settle near zero");
+		expect(isfinite(capture.conditioned[index]) &&
+				capture.conditioned[index] >= 0.0F,
+			"stationary tone produced invalid conditioned flux");
 	}
+	expect(!capture.quality.usable,
+		"short stationary tone was marked usable");
 }
 
 static void test_isolated_transient_and_scaling(void) {
@@ -137,6 +161,9 @@ static void test_isolated_transient_and_scaling(void) {
 		expect((quiet_capture.values[index] > 0.0F) ==
 				(loud_capture.values[index] > 0.0F),
 			"amplitude scaling moved onset timing");
+		expect(fabsf(quiet_capture.conditioned[index] -
+			       loud_capture.conditioned[index]) < 1.0e-4F,
+			"amplitude scaling changed conditioned flux");
 	}
 }
 
@@ -151,6 +178,9 @@ static void test_click_train(void) {
 	}
 	expect(analyze(samples, one_chunk, 1, &capture),
 		"click-train analysis failed");
+	expect(!capture.quality.usable &&
+			capture.quality.active_onset_count == 3,
+		"short click train was qualified incorrectly");
 	for (size_t peak = 0; peak < 3; ++peak) {
 		const size_t index = expected_peaks[peak];
 		expect(capture.values[index] > capture.values[index - 1] &&
@@ -186,10 +216,26 @@ static void test_chunk_invariance(void) {
 			memcmp(whole.values, mixed.values,
 				whole.count * sizeof(*whole.values)) == 0,
 		"irregular chunks changed the envelope");
+	expect(memcmp(whole.conditioned, single.conditioned,
+		       whole.count * sizeof(*whole.conditioned)) == 0,
+		"single-sample chunks changed conditioned flux");
+	expect(memcmp(whole.conditioned, mixed.conditioned,
+		       whole.count * sizeof(*whole.conditioned)) == 0,
+		"irregular chunks changed conditioned flux");
+	expect(whole.quality.analyzed_duration_seconds ==
+				single.quality.analyzed_duration_seconds &&
+			whole.quality.analyzed_duration_seconds ==
+				mixed.quality.analyzed_duration_seconds &&
+			whole.quality.active_onset_count ==
+				single.quality.active_onset_count &&
+			whole.quality.active_onset_count ==
+				mixed.quality.active_onset_count,
+		"chunking changed signal-quality evidence");
 }
 
 static void test_analyzer_envelope_bound(void) {
 	struct bpma_analyzer *analyzer = NULL;
+	struct bpma_signal_quality quality = {0};
 	size_t count = 7;
 
 	expect(bpma_analyzer_create(TEST_SAMPLE_RATE, NULL, NULL, &analyzer) ==
@@ -203,13 +249,33 @@ static void test_analyzer_envelope_bound(void) {
 	expect(bpma_analyzer_raw_flux_envelope(analyzer, &count) == NULL &&
 			count == 0,
 		"empty analyzer exposed a nonempty envelope");
+	expect(bpma_analyzer_conditioned_onset_envelope(analyzer, &count) ==
+				NULL &&
+			count == 0 &&
+			!bpma_analyzer_signal_quality(analyzer, &quality),
+		"active analyzer exposed finalized conditioning");
+	expect(bpma_analyzer_finish(analyzer) == BPMA_ANALYZER_OK,
+		"empty analyzer finalization failed");
+	expect(bpma_analyzer_conditioned_onset_envelope(analyzer, &count) ==
+				NULL &&
+			count == 0 &&
+			bpma_analyzer_signal_quality(analyzer, &quality) &&
+			!quality.usable,
+		"empty analyzer was not finalized as unusable");
 	bpma_analyzer_destroy(analyzer);
+	analyzer = NULL;
 
 	expect(bpma_analyzer_raw_flux_envelope(NULL, &count) == NULL &&
 			count == 0,
 		"null analyzer exposed envelope storage");
 	expect(bpma_analyzer_raw_flux_envelope(NULL, NULL) == NULL,
 		"null envelope count was accepted");
+	expect(bpma_analyzer_conditioned_onset_envelope(NULL, &count) == NULL &&
+			count == 0,
+		"null analyzer exposed conditioned storage");
+	expect(!bpma_analyzer_signal_quality(NULL, &quality) &&
+			!bpma_analyzer_signal_quality(analyzer, NULL),
+		"null signal-quality arguments were accepted");
 	expect(bpma_analyzer_maximum_envelope_count(NULL) == 0,
 		"null analyzer exposed an envelope bound");
 }

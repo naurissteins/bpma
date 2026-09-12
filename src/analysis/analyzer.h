@@ -1,6 +1,8 @@
 #ifndef BPMA_ANALYSIS_ANALYZER_H
 #define BPMA_ANALYSIS_ANALYZER_H
 
+#include "analysis/condition.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -45,6 +47,10 @@ uint64_t bpma_analyzer_frame_count(const struct bpma_analyzer *analyzer);
 // returned storage is borrowed until the next push or destruction
 const float *bpma_analyzer_raw_flux_envelope(
 	const struct bpma_analyzer *analyzer, size_t *out_count);
+const float *bpma_analyzer_conditioned_onset_envelope(
+	const struct bpma_analyzer *analyzer, size_t *out_count);
+bool bpma_analyzer_signal_quality(const struct bpma_analyzer *analyzer,
+	struct bpma_signal_quality *out_quality);
 size_t bpma_analyzer_maximum_envelope_count(
 	const struct bpma_analyzer *analyzer);
 

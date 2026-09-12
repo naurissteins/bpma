@@ -1,5 +1,6 @@
 #include "analysis/analyzer.h"
 
+#include "analysis/condition.h"
 #include "analysis/onset.h"
 #include "analysis/spectrum.h"
 
@@ -23,13 +24,16 @@ struct bpma_analyzer {
 	struct bpma_spectrum *spectrum;
 	struct bpma_onset *onset;
 	float *frame;
+	float *conditioned_envelope;
 	size_t frame_size;
 	size_t hop_size;
 	size_t buffered_samples;
+	size_t conditioned_count;
 	uint64_t frame_count;
 	uint32_t sample_rate;
 	bpma_analyzer_spectrum_observer observer;
 	void *observer_context;
+	struct bpma_signal_quality signal_quality;
 	enum analyzer_state state;
 };
 
@@ -232,6 +236,33 @@ enum bpma_analyzer_status bpma_analyzer_finish(struct bpma_analyzer *analyzer) {
 		return BPMA_ANALYZER_INVALID_STATE;
 	}
 
+	size_t envelope_count = 0;
+	const float *raw_envelope =
+		bpma_onset_envelope(analyzer->onset, &envelope_count);
+	if (envelope_count > 0) {
+		analyzer->conditioned_envelope =
+			malloc(envelope_count *
+				sizeof(*analyzer->conditioned_envelope));
+		if (analyzer->conditioned_envelope == NULL) {
+			analyzer->state = ANALYZER_FAILED;
+			return BPMA_ANALYZER_OUT_OF_MEMORY;
+		}
+	}
+
+	const struct bpma_condition_config config = {
+		.sample_rate = analyzer->sample_rate,
+		.hop_size = analyzer->hop_size,
+	};
+	if (bpma_condition_envelope(&config, raw_envelope, envelope_count,
+		    analyzer->conditioned_envelope,
+		    &analyzer->signal_quality) != BPMA_CONDITION_OK) {
+		free(analyzer->conditioned_envelope);
+		analyzer->conditioned_envelope = NULL;
+		analyzer->state = ANALYZER_FAILED;
+		return BPMA_ANALYZER_ANALYSIS_FAILED;
+	}
+
+	analyzer->conditioned_count = envelope_count;
 	analyzer->buffered_samples = 0;
 	analyzer->state = ANALYZER_FINISHED;
 	return BPMA_ANALYZER_OK;
@@ -265,6 +296,29 @@ const float *bpma_analyzer_raw_flux_envelope(
 	return bpma_onset_envelope(analyzer->onset, out_count);
 }
 
+const float *bpma_analyzer_conditioned_onset_envelope(
+	const struct bpma_analyzer *analyzer, size_t *out_count) {
+	if (out_count == NULL) {
+		return NULL;
+	}
+	if (analyzer == NULL || analyzer->state != ANALYZER_FINISHED) {
+		*out_count = 0;
+		return NULL;
+	}
+	*out_count = analyzer->conditioned_count;
+	return analyzer->conditioned_envelope;
+}
+
+bool bpma_analyzer_signal_quality(const struct bpma_analyzer *analyzer,
+	struct bpma_signal_quality *out_quality) {
+	if (analyzer == NULL || out_quality == NULL ||
+		analyzer->state != ANALYZER_FINISHED) {
+		return false;
+	}
+	*out_quality = analyzer->signal_quality;
+	return true;
+}
+
 size_t bpma_analyzer_maximum_envelope_count(
 	const struct bpma_analyzer *analyzer) {
 	return analyzer == NULL
@@ -278,6 +332,7 @@ void bpma_analyzer_destroy(struct bpma_analyzer *analyzer) {
 	}
 
 	free(analyzer->frame);
+	free(analyzer->conditioned_envelope);
 	bpma_onset_destroy(analyzer->onset);
 	bpma_spectrum_destroy(analyzer->spectrum);
 	free(analyzer);
