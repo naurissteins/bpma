@@ -1,0 +1,19 @@
+# Meson / Ninja build output
+/build/
+/build-*/
+/builddir/
+
+/subprojects/*/
+!/subprojects/*.wrap
+
+*.o
+*.a
+*.so
+*.so.*
+
+/compile_commands.json
+/.cache/
+
+core
+core.*
+*.log

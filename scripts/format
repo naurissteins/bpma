@@ -1,0 +1,36 @@
+#!/usr/bin/env sh
+set -eu
+
+cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+
+mode=${1:-write}
+
+case "$mode" in
+check|--check) format_args="--dry-run --Werror" ;;
+write|--write) format_args="-i" ;;
+*)
+	printf 'usage: %s [check|write]\n' "$0" >&2
+	exit 2
+	;;
+esac
+
+if ! command -v clang-format >/dev/null 2>&1; then
+	printf 'clang-format not found; install it and rerun this script.\n' >&2
+	exit 127
+fi
+
+set --
+for directory in src tests; do
+	if [ -d "$directory" ]; then
+		set -- "$@" "$directory"
+	fi
+done
+
+if [ "$#" -eq 0 ]; then
+	exit 0
+fi
+
+# Arguments are fixed above and are not derived from file names
+# shellcheck disable=SC2086
+find "$@" -type f \( -name '*.c' -o -name '*.h' \) -print0 |
+	xargs -0 -r clang-format $format_args

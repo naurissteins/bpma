@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+set -eu
+
+cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+
+if [ -z "${CC:-}" ]; then
+	CC=clang
+	export CC
+fi
+
+./scripts/format check
+
+if [ -d build ]; then
+	meson setup --reconfigure build --werror
+else
+	meson setup build --werror
+fi
+
+meson compile -C build
+meson test -C build --no-rebuild --print-errorlogs

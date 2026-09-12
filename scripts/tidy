@@ -1,0 +1,35 @@
+#!/usr/bin/env sh
+set -eu
+
+cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+
+if [ -z "${CC:-}" ]; then
+	CC=clang
+	export CC
+fi
+
+if [ -d build ]; then
+	meson setup --reconfigure build --werror
+else
+	meson setup build --werror
+fi
+meson compile -C build
+
+if ! command -v clang-tidy >/dev/null 2>&1; then
+	printf 'clang-tidy not found; install it and rerun this script.\n' >&2
+	exit 127
+fi
+
+set --
+for directory in src tests; do
+	if [ -d "$directory" ]; then
+		set -- "$@" "$directory"
+	fi
+done
+
+if [ "$#" -eq 0 ]; then
+	exit 0
+fi
+
+find "$@" -type f -name '*.c' -print0 |
+	xargs -0 -r clang-tidy --quiet --warnings-as-errors='*' -p build

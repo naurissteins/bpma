@@ -1,0 +1,23 @@
+#!/usr/bin/env sh
+set -eu
+
+cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+
+if [ -z "${CC:-}" ]; then
+	CC=clang
+	export CC
+fi
+
+if [ -d build-asan ]; then
+	meson setup --reconfigure build-asan --werror \
+		-Dbuildtype=debugoptimized -Db_sanitize=address,undefined
+else
+	meson setup build-asan --werror \
+		-Dbuildtype=debugoptimized -Db_sanitize=address,undefined
+fi
+
+meson compile -C build-asan
+
+ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:halt_on_error=1} \
+UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1} \
+	meson test -C build-asan --no-rebuild --print-errorlogs
