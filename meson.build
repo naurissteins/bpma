@@ -47,6 +47,7 @@ bpma_core = static_library(
   'bpma-core',
   'src/analysis/analyzer.c',
   'src/analysis/fft.c',
+  'src/analysis/onset.c',
   'src/analysis/spectrum.c',
   'src/audio/downmix.c',
   'src/audio/file.c',
@@ -95,6 +96,14 @@ analyzer_test = executable(
 
 test('analyzer', analyzer_test, suite: 'analysis')
 
+analyzer_flux_test = executable(
+  'analyzer-flux-test',
+  'tests/analyzer_flux_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('analyzer-flux', analyzer_flux_test, suite: 'analysis')
+
 fft_test = executable(
   'fft-test',
   'tests/fft_test.c',
@@ -102,6 +111,14 @@ fft_test = executable(
 )
 
 test('fft', fft_test, suite: 'analysis')
+
+onset_test = executable(
+  'onset-test',
+  'tests/onset_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('onset', onset_test, suite: 'analysis')
 
 spectrum_test = executable(
   'spectrum-test',

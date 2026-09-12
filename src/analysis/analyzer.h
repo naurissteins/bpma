@@ -7,6 +7,7 @@
 enum {
 	BPMA_ANALYZER_MIN_SAMPLE_RATE = 8000,
 	BPMA_ANALYZER_MAX_SAMPLE_RATE = 192000,
+	BPMA_ANALYZER_MAX_DURATION_SECONDS = 6 * 60 * 60,
 };
 
 enum bpma_analyzer_status {
@@ -16,6 +17,7 @@ enum bpma_analyzer_status {
 	BPMA_ANALYZER_OUT_OF_MEMORY,
 	BPMA_ANALYZER_INVALID_STATE,
 	BPMA_ANALYZER_FRAME_LIMIT,
+	BPMA_ANALYZER_ENVELOPE_LIMIT,
 	BPMA_ANALYZER_ANALYSIS_FAILED,
 };
 
@@ -39,6 +41,12 @@ uint32_t bpma_analyzer_sample_rate(const struct bpma_analyzer *analyzer);
 size_t bpma_analyzer_frame_size(const struct bpma_analyzer *analyzer);
 size_t bpma_analyzer_hop_size(const struct bpma_analyzer *analyzer);
 uint64_t bpma_analyzer_frame_count(const struct bpma_analyzer *analyzer);
+
+// returned storage is borrowed until the next push or destruction
+const float *bpma_analyzer_raw_flux_envelope(
+	const struct bpma_analyzer *analyzer, size_t *out_count);
+size_t bpma_analyzer_maximum_envelope_count(
+	const struct bpma_analyzer *analyzer);
 
 void bpma_analyzer_destroy(struct bpma_analyzer *analyzer);
 

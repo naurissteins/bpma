@@ -66,7 +66,13 @@ static const char *decode_all(struct bpma_audio_file *file,
 		const enum bpma_analyzer_status analyzer_status =
 			bpma_analyzer_push(analyzer, mono, frame_count);
 		if (analyzer_status == BPMA_ANALYZER_ANALYSIS_FAILED) {
-			return "could not calculate a finite audio spectrum";
+			return "could not calculate a finite onset envelope";
+		}
+		if (analyzer_status == BPMA_ANALYZER_ENVELOPE_LIMIT) {
+			return "audio exceeds the six-hour analysis limit";
+		}
+		if (analyzer_status == BPMA_ANALYZER_OUT_OF_MEMORY) {
+			return "could not allocate onset envelope storage";
 		}
 		if (analyzer_status != BPMA_ANALYZER_OK) {
 			return "could not assemble audio analysis frames";
