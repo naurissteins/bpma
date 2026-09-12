@@ -1,0 +1,257 @@
+#include "analysis/tempo.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+static const double BPMA_TEMPO_CORRELATION_ROUNDOFF = 64.0 * DBL_EPSILON;
+
+struct bpma_tempo {
+	float *scores;
+	double minimum_bpm;
+	double maximum_bpm;
+	size_t hop_size;
+	size_t minimum_lag;
+	size_t maximum_lag;
+	size_t score_count;
+	uint32_t sample_rate;
+	bool scored;
+};
+
+struct tempo_rate {
+	uint32_t sample_rate;
+	size_t hop_size;
+};
+
+struct lag_bounds {
+	size_t minimum;
+	size_t maximum;
+};
+
+static long double bpm_to_lag_value(struct tempo_rate rate, double bpm) {
+	const long double envelope_rate =
+		(long double)rate.sample_rate / (long double)rate.hop_size;
+	return 60.0L * envelope_rate / (long double)bpm;
+}
+
+static bool find_lag_bounds(
+	const struct bpma_tempo_config *config, struct lag_bounds *out_bounds) {
+	const struct tempo_rate rate = {
+		.sample_rate = config->sample_rate,
+		.hop_size = config->hop_size,
+	};
+	const long double minimum_value =
+		bpm_to_lag_value(rate, config->maximum_bpm);
+	const long double maximum_value =
+		bpm_to_lag_value(rate, config->minimum_bpm);
+	if (!isfinite(minimum_value) || !isfinite(maximum_value) ||
+		minimum_value > (long double)SIZE_MAX ||
+		maximum_value > (long double)SIZE_MAX) {
+		return false;
+	}
+
+	const long double minimum_lag = ceill(minimum_value);
+	const long double maximum_lag = floorl(maximum_value);
+	if (minimum_lag < 1.0L || maximum_lag < minimum_lag) {
+		return false;
+	}
+
+	out_bounds->minimum = (size_t)minimum_lag;
+	out_bounds->maximum = (size_t)maximum_lag;
+	return true;
+}
+
+enum bpma_tempo_status bpma_tempo_create(
+	const struct bpma_tempo_config *config, struct bpma_tempo **out_tempo) {
+	if (config == NULL || out_tempo == NULL) {
+		return BPMA_TEMPO_INVALID_ARGUMENT;
+	}
+	*out_tempo = NULL;
+	if (config->sample_rate == 0 || config->hop_size == 0 ||
+		!isfinite(config->minimum_bpm) ||
+		!isfinite(config->maximum_bpm) || config->minimum_bpm <= 0.0 ||
+		config->maximum_bpm <= config->minimum_bpm) {
+		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
+	}
+
+	struct lag_bounds bounds = {0};
+	if (!find_lag_bounds(config, &bounds)) {
+		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
+	}
+	const size_t score_count = bounds.maximum - bounds.minimum + 1;
+	if (score_count > SIZE_MAX / sizeof(float)) {
+		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
+	}
+
+	struct bpma_tempo *tempo = calloc(1, sizeof(*tempo));
+	if (tempo == NULL) {
+		return BPMA_TEMPO_OUT_OF_MEMORY;
+	}
+	tempo->scores = calloc(score_count, sizeof(*tempo->scores));
+	if (tempo->scores == NULL) {
+		free(tempo);
+		return BPMA_TEMPO_OUT_OF_MEMORY;
+	}
+
+	tempo->minimum_bpm = config->minimum_bpm;
+	tempo->maximum_bpm = config->maximum_bpm;
+	tempo->hop_size = config->hop_size;
+	tempo->minimum_lag = bounds.minimum;
+	tempo->maximum_lag = bounds.maximum;
+	tempo->score_count = score_count;
+	tempo->sample_rate = config->sample_rate;
+	*out_tempo = tempo;
+	return BPMA_TEMPO_OK;
+}
+
+bool bpma_tempo_grid(
+	const struct bpma_tempo *tempo, struct bpma_tempo_grid *out_grid) {
+	if (tempo == NULL || out_grid == NULL) {
+		return false;
+	}
+	*out_grid = (struct bpma_tempo_grid){
+		.envelope_rate_numerator = tempo->sample_rate,
+		.envelope_rate_denominator = tempo->hop_size,
+		.minimum_lag = tempo->minimum_lag,
+		.maximum_lag = tempo->maximum_lag,
+	};
+	return true;
+}
+
+enum bpma_tempo_status bpma_tempo_bpm_to_lag(
+	const struct bpma_tempo *tempo, double bpm, double *out_lag) {
+	if (tempo == NULL || out_lag == NULL) {
+		return BPMA_TEMPO_INVALID_ARGUMENT;
+	}
+	if (!isfinite(bpm) || bpm < tempo->minimum_bpm ||
+		bpm > tempo->maximum_bpm) {
+		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
+	}
+
+	const struct tempo_rate rate = {
+		.sample_rate = tempo->sample_rate,
+		.hop_size = tempo->hop_size,
+	};
+	const long double lag = bpm_to_lag_value(rate, bpm);
+	if (!isfinite(lag) || lag <= 0.0L || lag > (long double)DBL_MAX) {
+		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
+	}
+	*out_lag = (double)lag;
+	return BPMA_TEMPO_OK;
+}
+
+enum bpma_tempo_status bpma_tempo_lag_to_bpm(
+	const struct bpma_tempo *tempo, double lag, double *out_bpm) {
+	if (tempo == NULL || out_bpm == NULL) {
+		return BPMA_TEMPO_INVALID_ARGUMENT;
+	}
+	if (!isfinite(lag) || lag <= 0.0) {
+		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
+	}
+
+	const long double bpm =
+		60.0L * (long double)tempo->sample_rate /
+		((long double)tempo->hop_size * (long double)lag);
+	if (!isfinite(bpm) || bpm < (long double)tempo->minimum_bpm ||
+		bpm > (long double)tempo->maximum_bpm) {
+		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
+	}
+	*out_bpm = (double)bpm;
+	return BPMA_TEMPO_OK;
+}
+
+static bool envelope_is_valid(const float *envelope, size_t count) {
+	for (size_t index = 0; index < count; ++index) {
+		if (!isfinite(envelope[index]) || envelope[index] < 0.0F) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool correlation_at_lag(
+	const float *envelope, size_t count, size_t lag, float *out_score) {
+	const size_t overlap = count - lag;
+	double leading_mean = 0.0;
+	double trailing_mean = 0.0;
+	double covariance = 0.0;
+	double leading_variance = 0.0;
+	double trailing_variance = 0.0;
+	for (size_t index = 0; index < overlap; ++index) {
+		const double leading = (double)envelope[index];
+		const double trailing = (double)envelope[index + lag];
+		const double sample_count = (double)(index + 1);
+		const double leading_delta = leading - leading_mean;
+		const double trailing_delta = trailing - trailing_mean;
+		leading_mean += leading_delta / sample_count;
+		trailing_mean += trailing_delta / sample_count;
+		covariance += leading_delta * (trailing - trailing_mean);
+		leading_variance += leading_delta * (leading - leading_mean);
+		trailing_variance +=
+			trailing_delta * (trailing - trailing_mean);
+	}
+
+	if (leading_variance <= 0.0 || trailing_variance <= 0.0) {
+		*out_score = 0.0F;
+		return true;
+	}
+	const double denominator =
+		sqrt(leading_variance) * sqrt(trailing_variance);
+	const double score = covariance / denominator;
+	if (!isfinite(score) ||
+		score < -1.0 - BPMA_TEMPO_CORRELATION_ROUNDOFF ||
+		score > 1.0 + BPMA_TEMPO_CORRELATION_ROUNDOFF) {
+		return false;
+	}
+	*out_score = (float)fmax(-1.0, fmin(1.0, score));
+	return true;
+}
+
+enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
+	const float *conditioned_envelope, size_t envelope_count) {
+	if (tempo == NULL || conditioned_envelope == NULL) {
+		return BPMA_TEMPO_INVALID_ARGUMENT;
+	}
+	tempo->scored = false;
+	if (envelope_count <= tempo->maximum_lag ||
+		envelope_count - tempo->maximum_lag < 2) {
+		return BPMA_TEMPO_INSUFFICIENT_DATA;
+	}
+	if (!envelope_is_valid(conditioned_envelope, envelope_count)) {
+		return BPMA_TEMPO_INVALID_DATA;
+	}
+
+	for (size_t index = 0; index < tempo->score_count; ++index) {
+		const size_t lag = tempo->minimum_lag + index;
+		if (!correlation_at_lag(conditioned_envelope, envelope_count,
+			    lag, &tempo->scores[index])) {
+			return BPMA_TEMPO_INVALID_DATA;
+		}
+	}
+	tempo->scored = true;
+	return BPMA_TEMPO_OK;
+}
+
+const float *bpma_tempo_periodicity(const struct bpma_tempo *tempo,
+	size_t *out_first_lag, size_t *out_count) {
+	if (out_first_lag == NULL || out_count == NULL) {
+		return NULL;
+	}
+	if (tempo == NULL || !tempo->scored) {
+		*out_first_lag = 0;
+		*out_count = 0;
+		return NULL;
+	}
+	*out_first_lag = tempo->minimum_lag;
+	*out_count = tempo->score_count;
+	return tempo->scores;
+}
+
+void bpma_tempo_destroy(struct bpma_tempo *tempo) {
+	if (tempo == NULL) {
+		return;
+	}
+	free(tempo->scores);
+	free(tempo);
+}

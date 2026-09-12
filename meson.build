@@ -50,6 +50,7 @@ bpma_core = static_library(
   'src/analysis/fft.c',
   'src/analysis/onset.c',
   'src/analysis/spectrum.c',
+  'src/analysis/tempo.c',
   'src/audio/downmix.c',
   'src/audio/file.c',
   dependencies: [sndfile_dependency, kissfft_dependency, math_dependency],
@@ -112,6 +113,14 @@ condition_test = executable(
 )
 
 test('condition', condition_test, suite: 'analysis')
+
+tempo_test = executable(
+  'tempo-test',
+  'tests/tempo_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('tempo', tempo_test, suite: 'analysis')
 
 fft_test = executable(
   'fft-test',
