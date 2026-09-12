@@ -63,8 +63,12 @@ static const char *decode_all(struct bpma_audio_file *file,
 		if (downmix_status != BPMA_DOWNMIX_OK) {
 			return "could not convert audio file to mono";
 		}
-		if (bpma_analyzer_push(analyzer, mono, frame_count) !=
-			BPMA_ANALYZER_OK) {
+		const enum bpma_analyzer_status analyzer_status =
+			bpma_analyzer_push(analyzer, mono, frame_count);
+		if (analyzer_status == BPMA_ANALYZER_ANALYSIS_FAILED) {
+			return "could not calculate a finite audio spectrum";
+		}
+		if (analyzer_status != BPMA_ANALYZER_OK) {
 			return "could not assemble audio analysis frames";
 		}
 	}

@@ -47,6 +47,7 @@ bpma_core = static_library(
   'bpma-core',
   'src/analysis/analyzer.c',
   'src/analysis/fft.c',
+  'src/analysis/spectrum.c',
   'src/audio/downmix.c',
   'src/audio/file.c',
   dependencies: [sndfile_dependency, kissfft_dependency, math_dependency],
@@ -101,3 +102,19 @@ fft_test = executable(
 )
 
 test('fft', fft_test, suite: 'analysis')
+
+spectrum_test = executable(
+  'spectrum-test',
+  'tests/spectrum_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('spectrum', spectrum_test, suite: 'analysis')
+
+spectrum_window_test = executable(
+  'spectrum-window-test',
+  'tests/spectrum_window_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('spectrum-window', spectrum_window_test, suite: 'analysis')

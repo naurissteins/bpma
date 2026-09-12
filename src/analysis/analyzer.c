@@ -1,5 +1,7 @@
 #include "analysis/analyzer.h"
 
+#include "analysis/spectrum.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,13 +19,14 @@ enum analyzer_state {
 };
 
 struct bpma_analyzer {
+	struct bpma_spectrum *spectrum;
 	float *frame;
 	size_t frame_size;
 	size_t hop_size;
 	size_t buffered_samples;
 	uint64_t frame_count;
 	uint32_t sample_rate;
-	bpma_analyzer_frame_observer observer;
+	bpma_analyzer_spectrum_observer observer;
 	void *observer_context;
 	enum analyzer_state state;
 };
@@ -48,7 +51,7 @@ static size_t select_frame_size(uint32_t sample_rate) {
 }
 
 enum bpma_analyzer_status bpma_analyzer_create(uint32_t sample_rate,
-	bpma_analyzer_frame_observer observer, void *observer_context,
+	bpma_analyzer_spectrum_observer observer, void *observer_context,
 	struct bpma_analyzer **out_analyzer) {
 	if (out_analyzer == NULL) {
 		return BPMA_ANALYZER_INVALID_ARGUMENT;
@@ -75,6 +78,20 @@ enum bpma_analyzer_status bpma_analyzer_create(uint32_t sample_rate,
 		return BPMA_ANALYZER_OUT_OF_MEMORY;
 	}
 
+	const struct bpma_spectrum_config spectrum_config = {
+		.sample_rate = sample_rate,
+		.frame_size = analyzer->frame_size,
+	};
+	const enum bpma_spectrum_status spectrum_status =
+		bpma_spectrum_create(&spectrum_config, &analyzer->spectrum);
+	if (spectrum_status != BPMA_SPECTRUM_OK) {
+		free(analyzer->frame);
+		free(analyzer);
+		return spectrum_status == BPMA_SPECTRUM_OUT_OF_MEMORY
+			       ? BPMA_ANALYZER_OUT_OF_MEMORY
+			       : BPMA_ANALYZER_ANALYSIS_FAILED;
+	}
+
 	analyzer->observer = observer;
 	analyzer->observer_context = observer_context;
 	*out_analyzer = analyzer;
@@ -87,9 +104,19 @@ static enum bpma_analyzer_status emit_frame(struct bpma_analyzer *analyzer) {
 		return BPMA_ANALYZER_FRAME_LIMIT;
 	}
 
+	const float *magnitudes = NULL;
+	size_t magnitude_count = 0;
+	if (bpma_spectrum_process(analyzer->spectrum, analyzer->frame,
+		    analyzer->frame_size, &magnitudes,
+		    &magnitude_count) != BPMA_SPECTRUM_OK) {
+		analyzer->state = ANALYZER_FAILED;
+		return BPMA_ANALYZER_ANALYSIS_FAILED;
+	}
+
 	if (analyzer->observer != NULL) {
-		analyzer->observer(analyzer->frame, analyzer->frame_size,
-			analyzer->observer_context);
+		analyzer->observer(magnitudes,
+			bpma_spectrum_first_bin(analyzer->spectrum),
+			magnitude_count, analyzer->observer_context);
 	}
 	++analyzer->frame_count;
 
@@ -167,5 +194,6 @@ void bpma_analyzer_destroy(struct bpma_analyzer *analyzer) {
 	}
 
 	free(analyzer->frame);
+	bpma_spectrum_destroy(analyzer->spectrum);
 	free(analyzer);
 }

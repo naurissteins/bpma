@@ -1,5 +1,7 @@
 #include "analysis/analyzer.h"
+#include "analysis/spectrum.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -11,11 +13,15 @@ enum {
 	TEST_HOP_SIZE = 512,
 	TEST_FRAME_CAPACITY = 4,
 	TEST_INPUT_SIZE = TEST_FRAME_SIZE + 2 * TEST_HOP_SIZE + 123,
+	TEST_FIRST_BIN = 1,
+	TEST_MAGNITUDE_COUNT = 682,
 };
 
-struct frame_capture {
-	float frames[TEST_FRAME_CAPACITY][TEST_FRAME_SIZE];
+struct spectrum_capture {
+	float magnitudes[TEST_FRAME_CAPACITY][TEST_MAGNITUDE_COUNT];
 	size_t frame_count;
+	size_t first_bin;
+	size_t magnitude_count;
 	bool overflowed;
 };
 
@@ -32,17 +38,20 @@ static void expect(bool condition, const char *message) {
 	++failures;
 }
 
-static void capture_frame(
-	const float *samples, size_t sample_count, void *context) {
-	struct frame_capture *capture = context;
-	if (sample_count != TEST_FRAME_SIZE ||
+static void capture_spectrum(const float *magnitudes, size_t first_bin,
+	size_t magnitude_count, void *context) {
+	struct spectrum_capture *capture = context;
+	if (first_bin != TEST_FIRST_BIN ||
+		magnitude_count != TEST_MAGNITUDE_COUNT ||
 		capture->frame_count == TEST_FRAME_CAPACITY) {
 		capture->overflowed = true;
 		return;
 	}
 
-	memcpy(capture->frames[capture->frame_count], samples,
-		sample_count * sizeof(*samples));
+	capture->first_bin = first_bin;
+	capture->magnitude_count = magnitude_count;
+	memcpy(capture->magnitudes[capture->frame_count], magnitudes,
+		magnitude_count * sizeof(*magnitudes));
 	++capture->frame_count;
 }
 
@@ -80,13 +89,13 @@ static void test_frame_selection(void) {
 
 static void fill_input(float *input) {
 	for (size_t index = 0; index < TEST_INPUT_SIZE; ++index) {
-		input[index] = (float)index;
+		input[index] = (float)(index % 101) / 50.0F - 1.0F;
 	}
 }
 
-static bool capture_all(const float *input, struct frame_capture *capture) {
+static bool capture_all(const float *input, struct spectrum_capture *capture) {
 	struct bpma_analyzer *analyzer = NULL;
-	if (bpma_analyzer_create(UINT32_C(48000), capture_frame, capture,
+	if (bpma_analyzer_create(UINT32_C(48000), capture_spectrum, capture,
 		    &analyzer) != BPMA_ANALYZER_OK) {
 		return false;
 	}
@@ -101,9 +110,9 @@ static bool capture_all(const float *input, struct frame_capture *capture) {
 }
 
 static bool capture_one_at_a_time(
-	const float *input, struct frame_capture *capture) {
+	const float *input, struct spectrum_capture *capture) {
 	struct bpma_analyzer *analyzer = NULL;
-	if (bpma_analyzer_create(UINT32_C(48000), capture_frame, capture,
+	if (bpma_analyzer_create(UINT32_C(48000), capture_spectrum, capture,
 		    &analyzer) != BPMA_ANALYZER_OK) {
 		return false;
 	}
@@ -121,10 +130,10 @@ static bool capture_one_at_a_time(
 }
 
 static bool capture_irregular(
-	const float *input, struct frame_capture *capture) {
+	const float *input, struct spectrum_capture *capture) {
 	static const size_t chunk_sizes[] = {17, 509, 3, 1024, 257};
 	struct bpma_analyzer *analyzer = NULL;
-	if (bpma_analyzer_create(UINT32_C(48000), capture_frame, capture,
+	if (bpma_analyzer_create(UINT32_C(48000), capture_spectrum, capture,
 		    &analyzer) != BPMA_ANALYZER_OK) {
 		return false;
 	}
@@ -150,21 +159,52 @@ static bool capture_irregular(
 	return success;
 }
 
-static bool captures_equal(
-	const struct frame_capture *left, const struct frame_capture *right) {
+static bool captures_equal(const struct spectrum_capture *left,
+	const struct spectrum_capture *right) {
 	return left->frame_count == right->frame_count &&
+	       left->first_bin == right->first_bin &&
+	       left->magnitude_count == right->magnitude_count &&
 	       left->overflowed == right->overflowed &&
-	       memcmp(left->frames, right->frames,
-		       left->frame_count * TEST_FRAME_SIZE * sizeof(float)) ==
-		       0;
+	       memcmp(left->magnitudes, right->magnitudes,
+		       left->frame_count * TEST_MAGNITUDE_COUNT *
+			       sizeof(float)) == 0;
+}
+
+static bool capture_matches_expected_frames(
+	const float *input, const struct spectrum_capture *capture) {
+	struct bpma_spectrum *spectrum = NULL;
+	const struct bpma_spectrum_config config = {
+		.sample_rate = UINT32_C(48000),
+		.frame_size = TEST_FRAME_SIZE,
+	};
+	if (bpma_spectrum_create(&config, &spectrum) != BPMA_SPECTRUM_OK) {
+		return false;
+	}
+
+	bool matches = true;
+	for (size_t frame = 0; frame < capture->frame_count && matches;
+		++frame) {
+		const float *magnitudes = NULL;
+		size_t magnitude_count = 0;
+		matches = bpma_spectrum_process(spectrum,
+				  &input[frame * TEST_HOP_SIZE],
+				  TEST_FRAME_SIZE, &magnitudes,
+				  &magnitude_count) == BPMA_SPECTRUM_OK &&
+			  magnitude_count == TEST_MAGNITUDE_COUNT &&
+			  memcmp(capture->magnitudes[frame], magnitudes,
+				  magnitude_count * sizeof(*magnitudes)) == 0;
+	}
+
+	bpma_spectrum_destroy(spectrum);
+	return matches;
 }
 
 static void test_chunk_invariance(void) {
 	float input[TEST_INPUT_SIZE] = {0};
 	fill_input(input);
-	struct frame_capture all = {0};
-	struct frame_capture single = {0};
-	struct frame_capture irregular = {0};
+	struct spectrum_capture all = {0};
+	struct spectrum_capture single = {0};
+	struct spectrum_capture irregular = {0};
 
 	expect(capture_all(input, &all), "whole-input capture failed");
 	expect(capture_one_at_a_time(input, &single),
@@ -177,14 +217,8 @@ static void test_chunk_invariance(void) {
 		"single-sample chunks changed frames");
 	expect(captures_equal(&all, &irregular),
 		"irregular chunks changed frames");
-
-	for (size_t frame = 0; frame < all.frame_count; ++frame) {
-		for (size_t sample = 0; sample < TEST_FRAME_SIZE; ++sample) {
-			expect(all.frames[frame][sample] ==
-					input[frame * TEST_HOP_SIZE + sample],
-				"overlapping frame content did not match");
-		}
-	}
+	expect(capture_matches_expected_frames(input, &all),
+		"overlapping frame spectra did not match");
 }
 
 static uint64_t count_frames(size_t input_size) {
@@ -257,11 +291,37 @@ static void test_lifecycle_and_arguments(void) {
 	bpma_analyzer_destroy(NULL);
 }
 
+static void test_spectrum_failure(void) {
+	float samples[TEST_FRAME_SIZE] = {0};
+	samples[1] = NAN;
+	struct bpma_analyzer *analyzer = NULL;
+
+	expect(bpma_analyzer_create(UINT32_C(48000), NULL, NULL, &analyzer) ==
+			BPMA_ANALYZER_OK,
+		"failure analyzer creation failed");
+	if (analyzer == NULL) {
+		return;
+	}
+
+	expect(bpma_analyzer_push(analyzer, samples, TEST_FRAME_SIZE) ==
+			BPMA_ANALYZER_ANALYSIS_FAILED,
+		"non-finite frame did not fail spectrum analysis");
+	expect(bpma_analyzer_frame_count(analyzer) == 0,
+		"failed spectrum incremented the frame count");
+	expect(bpma_analyzer_push(analyzer, samples, 1) ==
+			BPMA_ANALYZER_INVALID_STATE,
+		"push after spectrum failure was accepted");
+	expect(bpma_analyzer_finish(analyzer) == BPMA_ANALYZER_INVALID_STATE,
+		"finish after spectrum failure was accepted");
+	bpma_analyzer_destroy(analyzer);
+}
+
 int main(void) {
 	test_frame_selection();
 	test_chunk_invariance();
 	test_finalization_boundaries();
 	test_lifecycle_and_arguments();
+	test_spectrum_failure();
 
 	return failures == 0 ? 0 : 1;
 }

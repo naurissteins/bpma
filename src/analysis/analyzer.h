@@ -16,17 +16,18 @@ enum bpma_analyzer_status {
 	BPMA_ANALYZER_OUT_OF_MEMORY,
 	BPMA_ANALYZER_INVALID_STATE,
 	BPMA_ANALYZER_FRAME_LIMIT,
+	BPMA_ANALYZER_ANALYSIS_FAILED,
 };
 
-// observed samples are borrowed until the callback returns
+// observed magnitudes are borrowed until the callback returns
 // observers must not call analyzer functions
-typedef void (*bpma_analyzer_frame_observer)(
-	const float *samples, size_t sample_count, void *context);
+typedef void (*bpma_analyzer_spectrum_observer)(const float *magnitudes,
+	size_t first_bin, size_t magnitude_count, void *context);
 
 struct bpma_analyzer;
 
 enum bpma_analyzer_status bpma_analyzer_create(uint32_t sample_rate,
-	bpma_analyzer_frame_observer observer, void *observer_context,
+	bpma_analyzer_spectrum_observer observer, void *observer_context,
 	struct bpma_analyzer **out_analyzer);
 
 enum bpma_analyzer_status bpma_analyzer_push(struct bpma_analyzer *analyzer,
