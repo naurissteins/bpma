@@ -18,7 +18,7 @@ concurrency:
 
 env:
   BUILD_DEPS: >-
-    base-devel git meson ninja clang libsndfile
+    base-devel git meson ninja clang libsndfile kissfft
   LINT_DEPS: >-
     git actionlint shellcheck
 
