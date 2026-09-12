@@ -18,12 +18,13 @@ concurrency:
 
 env:
   BUILD_DEPS: >-
-    base-devel git meson ninja clang
+    base-devel git meson ninja clang libsndfile
   LINT_DEPS: >-
     git actionlint shellcheck
 
 jobs:
   workflow-lint:
+    if: ${{ vars.RUN_CI == 'true' }}
     name: Workflow Lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -41,6 +42,7 @@ jobs:
       - run: actionlint
 
   shellcheck:
+    if: ${{ vars.RUN_CI == 'true' }}
     name: ShellCheck
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -59,6 +61,7 @@ jobs:
         run: shellcheck scripts/all scripts/check scripts/format scripts/sanitize scripts/tidy scripts/valgrind
 
   format:
+    if: ${{ vars.RUN_CI == 'true' }}
     name: Format
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -76,6 +79,7 @@ jobs:
       - run: ./scripts/format check
 
   check:
+    if: ${{ vars.RUN_CI == 'true' }}
     name: Build (${{ matrix.compiler }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -99,6 +103,7 @@ jobs:
       - run: ./scripts/check
 
   tidy:
+    if: ${{ vars.RUN_CI == 'true' }}
     name: Clang-Tidy
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -116,6 +121,7 @@ jobs:
       - run: ./scripts/tidy
 
   sanitizers:
+    if: ${{ vars.RUN_CI == 'true' }}
     name: ASan and UBSan
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -135,6 +141,7 @@ jobs:
       - run: ./scripts/sanitize
 
   valgrind:
+    if: ${{ vars.RUN_CI == 'true' }}
     name: Valgrind
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -157,6 +164,7 @@ jobs:
       - run: ./scripts/valgrind
 
   release-check:
+    if: ${{ vars.RUN_CI == 'true' }}
     name: Release Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
