@@ -12,6 +12,12 @@ project(
 
 cc = meson.get_compiler('c')
 sndfile_dependency = dependency('sndfile', version: '>=1.2.0')
+kissfft_dependency = dependency(
+  'kissfft-float',
+  version: '>=131.1.0',
+  method: 'pkg-config',
+)
+math_dependency = cc.find_library('m')
 
 warning_arguments = [
   '-Wconversion',
@@ -40,14 +46,15 @@ project_includes = include_directories('.', 'src')
 bpma_core = static_library(
   'bpma-core',
   'src/analysis/analyzer.c',
+  'src/analysis/fft.c',
   'src/audio/downmix.c',
   'src/audio/file.c',
-  dependencies: sndfile_dependency,
+  dependencies: [sndfile_dependency, kissfft_dependency, math_dependency],
   include_directories: project_includes,
 )
 
 bpma_core_dependency = declare_dependency(
-  dependencies: sndfile_dependency,
+  dependencies: [sndfile_dependency, kissfft_dependency, math_dependency],
   include_directories: project_includes,
   link_with: bpma_core,
 )
@@ -86,3 +93,11 @@ analyzer_test = executable(
 )
 
 test('analyzer', analyzer_test, suite: 'analysis')
+
+fft_test = executable(
+  'fft-test',
+  'tests/fft_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('fft', fft_test, suite: 'analysis')
