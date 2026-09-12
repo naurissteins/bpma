@@ -1,3 +1,4 @@
+#include "audio/downmix.h"
 #include "audio/file.h"
 
 #include <sndfile.h>
@@ -27,7 +28,9 @@ static unsigned int failures;
 
 struct decoded_audio {
     float samples[TEST_OUTPUT_CAPACITY];
+    float mono[TEST_OUTPUT_CAPACITY];
     size_t sample_count;
+    size_t mono_count;
     size_t data_calls;
     size_t last_data_frames;
     uint64_t tracked_frames;
@@ -104,6 +107,27 @@ static bool create_test_wav(char *path, int subtype)
     };
 
     return reserve_temp_path(path) && write_wav(path, &spec);
+}
+
+static bool append_decoded_block(struct decoded_audio *decoded, const float *block,
+                                 size_t frame_count)
+{
+    const size_t sample_count = frame_count * TEST_CHANNELS;
+    if (sample_count > TEST_OUTPUT_CAPACITY - decoded->sample_count ||
+        frame_count > TEST_OUTPUT_CAPACITY - decoded->mono_count) {
+        return false;
+    }
+
+    float mono[TEST_BLOCK_CAPACITY] = {0};
+    if (bpma_downmix(TEST_CHANNELS, block, frame_count, mono) != BPMA_DOWNMIX_OK) {
+        return false;
+    }
+
+    memcpy(&decoded->samples[decoded->sample_count], block, sample_count * sizeof(float));
+    memcpy(&decoded->mono[decoded->mono_count], mono, frame_count * sizeof(float));
+    decoded->sample_count += sample_count;
+    decoded->mono_count += frame_count;
+    return true;
 }
 
 static void test_valid_wav(void)
@@ -243,14 +267,11 @@ static bool decode_with_block_size(const char *path, size_t block_frames,
             break;
         }
 
-        const size_t sample_count = frame_count * TEST_CHANNELS;
-        if (sample_count > TEST_OUTPUT_CAPACITY - decoded->sample_count) {
+        if (!append_decoded_block(decoded, block, frame_count)) {
             success = false;
             break;
         }
 
-        memcpy(&decoded->samples[decoded->sample_count], block, sample_count * sizeof(float));
-        decoded->sample_count += sample_count;
         ++decoded->data_calls;
         decoded->last_data_frames = frame_count;
     }
@@ -287,6 +308,21 @@ static bool decoded_samples_equal(const struct decoded_audio *left,
     return true;
 }
 
+static bool decoded_mono_equal(const struct decoded_audio *left, const struct decoded_audio *right)
+{
+    if (left->mono_count != right->mono_count) {
+        return false;
+    }
+
+    for (size_t index = 0; index < left->mono_count; ++index) {
+        if (left->mono[index] != right->mono[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static void test_incremental_decoding(void)
 {
     char path[] = "/tmp/bpma-decode-XXXXXX";
@@ -308,6 +344,9 @@ static void test_incremental_decoding(void)
     expect_decoded_samples(&seven_frames, "seven-frame samples changed");
     expect(decoded_samples_equal(&one_frame, &three_frames), "block size changed decoded samples");
     expect(decoded_samples_equal(&one_frame, &seven_frames), "full-block decoding changed samples");
+    expect(decoded_mono_equal(&one_frame, &three_frames), "block size changed mono samples");
+    expect(decoded_mono_equal(&one_frame, &seven_frames),
+           "full-block decoding changed mono samples");
     expect(three_frames.data_calls == 3, "final short read call count did not match");
     expect(three_frames.last_data_frames == 1, "final short read size did not match");
     expect(three_frames.tracked_frames == (uint64_t)TEST_FRAMES,
