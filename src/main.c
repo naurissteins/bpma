@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include "audio/downmix.h"
 #include "audio/file.h"
 
 #include <stdint.h>
@@ -23,16 +24,6 @@ static void print_error(const char *message)
     fputc('\n', stderr);
 }
 
-static int close_after_error(struct bpma_audio_file *audio_file, const char *message)
-{
-    print_error(message);
-    if (!bpma_audio_file_close(audio_file)) {
-        print_error("could not close audio file");
-    }
-
-    return BPMA_EXIT_ERROR;
-}
-
 static void print_help(FILE *stream)
 {
     fputs("Usage: bpma FILE\n"
@@ -44,19 +35,62 @@ static void print_help(FILE *stream)
           stream);
 }
 
-static enum bpma_audio_read_status decode_all(struct bpma_audio_file *file, float *samples,
-                                              size_t sample_capacity, char *error,
-                                              size_t error_capacity)
+static const char *decode_all(struct bpma_audio_file *file, float *samples, size_t sample_capacity,
+                              float *mono, size_t channel_count, char *error, size_t error_capacity)
 {
     for (;;) {
         size_t frame_count = 0;
         const enum bpma_audio_read_status status = bpma_audio_file_read(
             file, samples, sample_capacity, &frame_count, error, error_capacity);
 
+        if (status == BPMA_AUDIO_READ_EOF) {
+            return NULL;
+        }
         if (status != BPMA_AUDIO_READ_DATA) {
-            return status;
+            return error[0] == '\0' ? "could not decode audio file" : error;
+        }
+
+        const enum bpma_downmix_status downmix_status =
+            bpma_downmix(channel_count, samples, frame_count, mono);
+        if (downmix_status == BPMA_DOWNMIX_NONFINITE_INPUT) {
+            return "audio file contains non-finite samples";
+        }
+        if (downmix_status != BPMA_DOWNMIX_OK) {
+            return "could not convert audio file to mono";
         }
     }
+}
+
+static const char *process_audio_file(struct bpma_audio_file *audio_file, size_t channel_count,
+                                      char *error, size_t error_capacity)
+{
+    if (channel_count == 0 || channel_count > BPMA_DOWNMIX_MAX_CHANNELS ||
+        channel_count > SIZE_MAX / BPMA_DECODE_BLOCK_FRAMES) {
+        return "audio channel count is too large";
+    }
+
+    const size_t sample_capacity = channel_count * BPMA_DECODE_BLOCK_FRAMES;
+    if (sample_capacity > SIZE_MAX / sizeof(float)) {
+        return "audio decode buffer size overflowed";
+    }
+
+    float *samples = malloc(sample_capacity * sizeof(*samples));
+    if (samples == NULL) {
+        return "could not allocate audio decode buffer";
+    }
+
+    float *mono = malloc(BPMA_DECODE_BLOCK_FRAMES * sizeof(*mono));
+    if (mono == NULL) {
+        free(samples);
+        return "could not allocate mono audio buffer";
+    }
+
+    const char *decode_error = decode_all(audio_file, samples, sample_capacity, mono, channel_count,
+                                          error, error_capacity);
+    free(mono);
+    free(samples);
+
+    return decode_error;
 }
 
 static int decode_audio_file(const char *path)
@@ -73,28 +107,14 @@ static int decode_audio_file(const char *path)
 
     const struct bpma_audio_info *info = bpma_audio_file_info(audio_file);
     const size_t channel_count = info == NULL ? 0 : (size_t)info->channel_count;
-
-    if (channel_count == 0 || channel_count > SIZE_MAX / BPMA_DECODE_BLOCK_FRAMES) {
-        return close_after_error(audio_file, "audio channel count is too large");
-    }
-
-    const size_t sample_capacity = channel_count * BPMA_DECODE_BLOCK_FRAMES;
-    if (sample_capacity > SIZE_MAX / sizeof(float)) {
-        return close_after_error(audio_file, "audio decode buffer size overflowed");
-    }
-
-    float *samples = malloc(sample_capacity * sizeof(*samples));
-    if (samples == NULL) {
-        return close_after_error(audio_file, "could not allocate audio decode buffer");
-    }
-
-    const enum bpma_audio_read_status read_status =
-        decode_all(audio_file, samples, sample_capacity, error, sizeof(error));
-    free(samples);
+    const char *decode_error = process_audio_file(audio_file, channel_count, error, sizeof(error));
     const bool closed = bpma_audio_file_close(audio_file);
 
-    if (read_status != BPMA_AUDIO_READ_EOF) {
-        print_error(error[0] == '\0' ? "could not decode audio file" : error);
+    if (decode_error != NULL) {
+        print_error(decode_error);
+        if (!closed) {
+            print_error("could not close audio file");
+        }
         return BPMA_EXIT_ERROR;
     }
 

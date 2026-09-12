@@ -39,6 +39,7 @@ project_includes = include_directories('.', 'src')
 
 bpma_core = static_library(
   'bpma-core',
+  'src/audio/downmix.c',
   'src/audio/file.c',
   dependencies: sndfile_dependency,
   include_directories: project_includes,
@@ -68,3 +69,11 @@ audio_file_test = executable(
 )
 
 test('audio-file', audio_file_test, suite: 'audio')
+
+audio_downmix_test = executable(
+  'audio-downmix-test',
+  'tests/audio_downmix_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('audio-downmix', audio_downmix_test, suite: 'audio')
