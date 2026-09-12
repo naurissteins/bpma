@@ -30,8 +30,25 @@ static void print_help(FILE *stream) {
 	      "\n"
 	      "Estimate the tempo of an audio file.\n"
 	      "\n"
-	      "Audio analysis is not implemented in this bootstrap build.\n",
+	      "Tempo estimation is not implemented in this development "
+	      "build.\n",
 		stream);
+}
+
+static const char *analyzer_error(enum bpma_analyzer_status status) {
+	if (status == BPMA_ANALYZER_OK) {
+		return NULL;
+	}
+	if (status == BPMA_ANALYZER_ANALYSIS_FAILED) {
+		return "could not calculate a finite onset envelope";
+	}
+	if (status == BPMA_ANALYZER_ENVELOPE_LIMIT) {
+		return "audio exceeds the six-hour analysis limit";
+	}
+	if (status == BPMA_ANALYZER_OUT_OF_MEMORY) {
+		return "could not allocate onset envelope storage";
+	}
+	return "could not assemble audio analysis frames";
 }
 
 static const char *decode_all(struct bpma_audio_file *file,
@@ -44,11 +61,7 @@ static const char *decode_all(struct bpma_audio_file *file,
 				&frame_count, error, error_capacity);
 
 		if (status == BPMA_AUDIO_READ_EOF) {
-			return bpma_analyzer_finish(analyzer) ==
-					       BPMA_ANALYZER_OK
-				       ? NULL
-				       : "could not finalize audio analysis "
-					 "frames";
+			return analyzer_error(bpma_analyzer_finish(analyzer));
 		}
 		if (status != BPMA_AUDIO_READ_DATA) {
 			return error[0] == '\0' ? "could not decode audio file"
@@ -65,17 +78,9 @@ static const char *decode_all(struct bpma_audio_file *file,
 		}
 		const enum bpma_analyzer_status analyzer_status =
 			bpma_analyzer_push(analyzer, mono, frame_count);
-		if (analyzer_status == BPMA_ANALYZER_ANALYSIS_FAILED) {
-			return "could not calculate a finite onset envelope";
-		}
-		if (analyzer_status == BPMA_ANALYZER_ENVELOPE_LIMIT) {
-			return "audio exceeds the six-hour analysis limit";
-		}
-		if (analyzer_status == BPMA_ANALYZER_OUT_OF_MEMORY) {
-			return "could not allocate onset envelope storage";
-		}
-		if (analyzer_status != BPMA_ANALYZER_OK) {
-			return "could not assemble audio analysis frames";
+		const char *analysis_error = analyzer_error(analyzer_status);
+		if (analysis_error != NULL) {
+			return analysis_error;
 		}
 	}
 }

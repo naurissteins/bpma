@@ -46,6 +46,7 @@ project_includes = include_directories('.', 'src')
 bpma_core = static_library(
   'bpma-core',
   'src/analysis/analyzer.c',
+  'src/analysis/condition.c',
   'src/analysis/fft.c',
   'src/analysis/onset.c',
   'src/analysis/spectrum.c',
@@ -103,6 +104,14 @@ analyzer_flux_test = executable(
 )
 
 test('analyzer-flux', analyzer_flux_test, suite: 'analysis')
+
+condition_test = executable(
+  'condition-test',
+  'tests/condition_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('condition', condition_test, suite: 'analysis')
 
 fft_test = executable(
   'fft-test',
