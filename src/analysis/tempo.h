@@ -8,6 +8,7 @@
 enum {
 	BPMA_TEMPO_DEFAULT_MINIMUM_BPM = 60,
 	BPMA_TEMPO_DEFAULT_MAXIMUM_BPM = 240,
+	BPMA_TEMPO_MAX_CANDIDATES = 8,
 };
 
 enum bpma_tempo_status {
@@ -34,6 +35,13 @@ struct bpma_tempo_grid {
 	size_t maximum_lag;
 };
 
+struct bpma_tempo_candidate {
+	float score;
+	size_t lag;
+	double refined_lag;
+	double bpm;
+};
+
 struct bpma_tempo;
 
 enum bpma_tempo_status bpma_tempo_create(
@@ -56,6 +64,11 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 // call
 const float *bpma_tempo_periodicity(const struct bpma_tempo *tempo,
 	size_t *out_first_lag, size_t *out_count);
+
+// Candidates are ranked by score, then ascending discrete lag, and borrowed
+// until the next score call
+const struct bpma_tempo_candidate *bpma_tempo_candidates(
+	const struct bpma_tempo *tempo, size_t *out_count);
 
 void bpma_tempo_destroy(struct bpma_tempo *tempo);
 

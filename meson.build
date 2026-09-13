@@ -122,6 +122,14 @@ tempo_test = executable(
 
 test('tempo', tempo_test, suite: 'analysis')
 
+tempo_candidate_test = executable(
+  'tempo-candidate-test',
+  'tests/tempo_candidate_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('tempo-candidate', tempo_candidate_test, suite: 'analysis')
+
 fft_test = executable(
   'fft-test',
   'tests/fft_test.c',
