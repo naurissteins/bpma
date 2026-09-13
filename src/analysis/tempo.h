@@ -35,11 +35,20 @@ struct bpma_tempo_grid {
 	size_t maximum_lag;
 };
 
+enum bpma_tempo_relation {
+	BPMA_TEMPO_UNRELATED = 0,
+	BPMA_TEMPO_HALF_TIME,
+	BPMA_TEMPO_SAME_TIME,
+	BPMA_TEMPO_DOUBLE_TIME,
+};
+
 struct bpma_tempo_candidate {
-	float score;
+	float score;	      // Unmodified local periodicity evidence
+	float harmonic_score; // Weighted fundamental and related-lag evidence
 	size_t lag;
 	double refined_lag;
 	double bpm;
+	enum bpma_tempo_relation relation_to_selected; // Relative to the winner
 };
 
 struct bpma_tempo;
@@ -69,6 +78,15 @@ const float *bpma_tempo_periodicity(const struct bpma_tempo *tempo,
 // until the next score call
 const struct bpma_tempo_candidate *bpma_tempo_candidates(
 	const struct bpma_tempo *tempo, size_t *out_count);
+
+// The selected candidate is borrowed until the next score call
+const struct bpma_tempo_candidate *bpma_tempo_selected_candidate(
+	const struct bpma_tempo *tempo);
+
+// Classifies candidate_bpm relative to reference_bpm within the harmonic
+// relation tolerance
+enum bpma_tempo_relation bpma_tempo_classify_relation(
+	double reference_bpm, double candidate_bpm);
 
 void bpma_tempo_destroy(struct bpma_tempo *tempo);
 

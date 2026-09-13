@@ -1,5 +1,7 @@
 #include "analysis/tempo.h"
 
+#include "analysis/tempo_harmonic.h"
+
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -19,6 +21,7 @@ struct bpma_tempo {
 	size_t score_count;
 	uint32_t sample_rate;
 	size_t candidate_count;
+	size_t selected_candidate_index;
 	bool scored;
 };
 
@@ -335,6 +338,11 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 	if (!extract_candidates(tempo)) {
 		return BPMA_TEMPO_INVALID_DATA;
 	}
+	if (!bpma_tempo_rank_harmonics(tempo->scores, tempo->minimum_lag,
+		    tempo->score_count, tempo->candidates,
+		    tempo->candidate_count, &tempo->selected_candidate_index)) {
+		return BPMA_TEMPO_INVALID_DATA;
+	}
 	tempo->scored = true;
 	return BPMA_TEMPO_OK;
 }
@@ -365,6 +373,14 @@ const struct bpma_tempo_candidate *bpma_tempo_candidates(
 	}
 	*out_count = tempo->candidate_count;
 	return tempo->candidates;
+}
+
+const struct bpma_tempo_candidate *bpma_tempo_selected_candidate(
+	const struct bpma_tempo *tempo) {
+	if (tempo == NULL || !tempo->scored || tempo->candidate_count == 0) {
+		return NULL;
+	}
+	return &tempo->candidates[tempo->selected_candidate_index];
 }
 
 void bpma_tempo_destroy(struct bpma_tempo *tempo) {

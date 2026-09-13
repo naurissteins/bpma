@@ -51,6 +51,7 @@ bpma_core = static_library(
   'src/analysis/onset.c',
   'src/analysis/spectrum.c',
   'src/analysis/tempo.c',
+  'src/analysis/tempo_harmonic.c',
   'src/audio/downmix.c',
   'src/audio/file.c',
   dependencies: [sndfile_dependency, kissfft_dependency, math_dependency],
@@ -129,6 +130,14 @@ tempo_candidate_test = executable(
 )
 
 test('tempo-candidate', tempo_candidate_test, suite: 'analysis')
+
+tempo_harmonic_test = executable(
+  'tempo-harmonic-test',
+  'tests/tempo_harmonic_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('tempo-harmonic', tempo_harmonic_test, suite: 'analysis')
 
 fft_test = executable(
   'fft-test',
