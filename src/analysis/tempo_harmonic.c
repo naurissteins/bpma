@@ -6,6 +6,10 @@
 
 static const double BPMA_TEMPO_HARMONIC_ROUNDOFF = 64.0 * DBL_EPSILON;
 static const double BPMA_TEMPO_RELATION_TOLERANCE = 0.03;
+static const double BPMA_TEMPO_PRIOR_CENTER_BPM = 110.0;
+static const double BPMA_TEMPO_PRIOR_SPREAD_OCTAVES = 0.9;
+static const double BPMA_TEMPO_PRIOR_MINIMUM_WINNER_BPM = 180.0;
+static const float BPMA_TEMPO_PRIOR_MAXIMUM_HARMONIC_STRENGTH = 0.60F;
 static const double BPMA_TEMPO_FUNDAMENTAL_WEIGHT = 0.65;
 static const double BPMA_TEMPO_SECOND_PERIOD_WEIGHT = 0.20;
 static const double BPMA_TEMPO_THIRD_PERIOD_WEIGHT = 0.10;
@@ -129,9 +133,27 @@ static bool score_candidate(
 }
 
 static bool candidate_precedes(const struct bpma_tempo_candidate *candidate,
-	const struct bpma_tempo_candidate *other) {
-	return candidate->harmonic_score > other->harmonic_score ||
-	       (candidate->harmonic_score == other->harmonic_score &&
+	const struct bpma_tempo_candidate *other, bool use_prior) {
+	if (!use_prior) {
+		return candidate->harmonic_score > other->harmonic_score ||
+		       (candidate->harmonic_score == other->harmonic_score &&
+			       (candidate->score > other->score ||
+				       (candidate->score == other->score &&
+					       candidate->lag < other->lag)));
+	}
+	const double candidate_distance =
+		log2(candidate->bpm / BPMA_TEMPO_PRIOR_CENTER_BPM) /
+		BPMA_TEMPO_PRIOR_SPREAD_OCTAVES;
+	const double other_distance =
+		log2(other->bpm / BPMA_TEMPO_PRIOR_CENTER_BPM) /
+		BPMA_TEMPO_PRIOR_SPREAD_OCTAVES;
+	const double candidate_score =
+		(double)candidate->harmonic_score *
+		exp(-0.5 * candidate_distance * candidate_distance);
+	const double other_score = (double)other->harmonic_score *
+				   exp(-0.5 * other_distance * other_distance);
+	return candidate_score > other_score ||
+	       (candidate_score == other_score &&
 		       (candidate->score > other->score ||
 			       (candidate->score == other->score &&
 				       candidate->lag < other->lag)));
@@ -157,13 +179,32 @@ bool bpma_tempo_rank_harmonics(const float *scores, size_t first_lag,
 		.first_lag = first_lag,
 		.count = score_count,
 	};
+	float strongest_harmonic = 0.0F;
 	for (size_t index = 0; index < candidate_count; ++index) {
 		if (!score_candidate(&grid, &candidates[index])) {
 			return false;
 		}
+		strongest_harmonic = fmaxf(
+			strongest_harmonic, candidates[index].harmonic_score);
+	}
+	for (size_t index = 1; index < candidate_count; ++index) {
 		if (candidate_precedes(&candidates[index],
-			    &candidates[*out_selected_index])) {
+			    &candidates[*out_selected_index], false)) {
 			*out_selected_index = index;
+		}
+	}
+	const bool use_prior =
+		strongest_harmonic <
+			BPMA_TEMPO_PRIOR_MAXIMUM_HARMONIC_STRENGTH &&
+		candidates[*out_selected_index].bpm >=
+			BPMA_TEMPO_PRIOR_MINIMUM_WINNER_BPM;
+	if (use_prior) {
+		*out_selected_index = 0;
+		for (size_t index = 1; index < candidate_count; ++index) {
+			if (candidate_precedes(&candidates[index],
+				    &candidates[*out_selected_index], true)) {
+				*out_selected_index = index;
+			}
 		}
 	}
 
