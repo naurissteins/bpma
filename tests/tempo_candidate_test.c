@@ -51,6 +51,9 @@ static const struct bpma_tempo_candidate *checked_candidates(
 	for (size_t index = 0; index < *out_count; ++index) {
 		expect(isfinite(items[index].score) &&
 				items[index].score > 0.0F &&
+				isfinite(items[index].prominence) &&
+				items[index].prominence > 0.0F &&
+				items[index].prominence <= 1.0F &&
 				isfinite(items[index].harmonic_score) &&
 				items[index].harmonic_score >= 0.0F &&
 				items[index].harmonic_score <= 1.0F &&
