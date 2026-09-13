@@ -1,78 +1,31 @@
 #include "analysis/tempo_consensus.h"
 
+#include "analysis/tempo_evidence.h"
+#include "analysis/tempo_region.h"
+
 #include <math.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum {
-	BPMA_TEMPO_REGION_MINIMUM_ACTIVE_ONSETS = 4,
-	BPMA_TEMPO_REGION_TARGET_ACTIVE_ONSETS = 8,
-	BPMA_TEMPO_REGION_MINIMUM_DURATION_SECONDS = 8,
-	BPMA_TEMPO_REGION_MINIMUM_ACTIVITY_SPAN_SECONDS = 4,
-};
-
-static const float BPMA_TEMPO_REGION_ACTIVE_LEVEL = 0.5F;
-static const double BPMA_TEMPO_REGION_HARMONIC_WEIGHT = 0.60;
-static const double BPMA_TEMPO_REGION_ACTIVITY_WEIGHT = 0.20;
-static const double BPMA_TEMPO_REGION_SPAN_WEIGHT = 0.20;
 static const double BPMA_TEMPO_CONFLICT_AGREEMENT = 0.60;
-
-struct region_quality {
-	double duration_seconds;
-	double activity_span_seconds;
-	size_t active_onset_count;
-	bool usable;
-};
 
 struct tempo_group {
 	double weighted_bpm_sum;
+	double weighted_peak_prominence_sum;
+	double weighted_candidate_separation_sum;
+	double weighted_harmonic_strength_sum;
 	double weight_sum;
 	size_t region_count;
 	size_t representative_lag;
 };
 
-struct region_layout {
-	size_t size;
-	size_t stride;
-};
-
 struct bpma_tempo_consensus {
 	struct bpma_tempo *tempo;
 	struct tempo_group *groups;
-	uint32_t sample_rate;
-	size_t hop_size;
-	size_t region_size;
-	size_t region_stride;
+	struct bpma_tempo_region_layout region;
 	size_t minimum_lag;
 	size_t group_capacity;
 };
-
-static bool calculate_region_layout(const struct bpma_tempo_config *config,
-	struct region_layout *out_layout) {
-	const uint64_t numerator = (uint64_t)config->sample_rate *
-				   BPMA_TEMPO_REGION_DURATION_SECONDS;
-	const uint64_t hop_size = (uint64_t)config->hop_size;
-	if (hop_size == 0 || numerator > UINT64_MAX - (hop_size - 1)) {
-		return false;
-	}
-	const uint64_t size = (numerator + hop_size - 1) / hop_size;
-	if (size == 0 || size > SIZE_MAX) {
-		return false;
-	}
-	const size_t region_size = (size_t)size;
-	const uint64_t stride_factor = 100 - BPMA_TEMPO_REGION_OVERLAP_PERCENT;
-	if (stride_factor == 0 || size > UINT64_MAX / stride_factor) {
-		return false;
-	}
-	const uint64_t stride_value = size * stride_factor / 100;
-	if (stride_value == 0 || stride_value > SIZE_MAX) {
-		return false;
-	}
-	out_layout->size = region_size;
-	out_layout->stride = (size_t)stride_value;
-	return true;
-}
 
 enum bpma_tempo_status bpma_tempo_consensus_create(
 	const struct bpma_tempo_config *config,
@@ -88,9 +41,9 @@ enum bpma_tempo_status bpma_tempo_consensus_create(
 		return status;
 	}
 	struct bpma_tempo_grid grid = {0};
-	struct region_layout layout = {0};
+	struct bpma_tempo_region_layout layout = {0};
 	if (!bpma_tempo_grid(tempo, &grid) ||
-		!calculate_region_layout(config, &layout) ||
+		!bpma_tempo_region_calculate_layout(config, &layout) ||
 		layout.size <= grid.maximum_lag ||
 		layout.size - grid.maximum_lag < 2) {
 		bpma_tempo_destroy(tempo);
@@ -115,82 +68,16 @@ enum bpma_tempo_status bpma_tempo_consensus_create(
 	}
 
 	consensus->tempo = tempo;
-	consensus->sample_rate = config->sample_rate;
-	consensus->hop_size = config->hop_size;
-	consensus->region_size = layout.size;
-	consensus->region_stride = layout.stride;
+	consensus->region = layout;
 	consensus->minimum_lag = grid.minimum_lag;
 	consensus->group_capacity = group_capacity;
 	*out_consensus = consensus;
 	return BPMA_TEMPO_OK;
 }
 
-static struct region_quality measure_region(
-	const struct bpma_tempo_consensus *consensus, const float *envelope) {
-	struct region_quality quality = {0};
-	bool inside_onset = false;
-	bool found_onset = false;
-	size_t first_active = 0;
-	size_t last_active = 0;
-
-	for (size_t index = 0; index < consensus->region_size; ++index) {
-		const bool active =
-			envelope[index] >= BPMA_TEMPO_REGION_ACTIVE_LEVEL;
-		if (active && !inside_onset) {
-			++quality.active_onset_count;
-		}
-		if (active) {
-			if (!found_onset) {
-				first_active = index;
-				found_onset = true;
-			}
-			last_active = index;
-		}
-		inside_onset = active;
-	}
-
-	quality.duration_seconds = (double)consensus->region_size *
-				   (double)consensus->hop_size /
-				   (double)consensus->sample_rate;
-	if (found_onset) {
-		quality.activity_span_seconds =
-			(double)(last_active - first_active) *
-			(double)consensus->hop_size /
-			(double)consensus->sample_rate;
-	}
-	quality.usable =
-		quality.duration_seconds >=
-			(double)BPMA_TEMPO_REGION_MINIMUM_DURATION_SECONDS &&
-		quality.active_onset_count >=
-			BPMA_TEMPO_REGION_MINIMUM_ACTIVE_ONSETS &&
-		quality.activity_span_seconds >=
-			(double)BPMA_TEMPO_REGION_MINIMUM_ACTIVITY_SPAN_SECONDS;
-	return quality;
-}
-
-static bool region_weight(const struct region_quality *quality,
-	const struct bpma_tempo_candidate *candidate, double *out_weight) {
-	const double activity = fmin(
-		1.0, (double)quality->active_onset_count /
-			     (double)BPMA_TEMPO_REGION_TARGET_ACTIVE_ONSETS);
-	const double span =
-		quality->duration_seconds > 0.0
-			? fmin(1.0, quality->activity_span_seconds /
-					    quality->duration_seconds)
-			: 0.0;
-	const double weight =
-		BPMA_TEMPO_REGION_HARMONIC_WEIGHT * candidate->harmonic_score +
-		BPMA_TEMPO_REGION_ACTIVITY_WEIGHT * activity +
-		BPMA_TEMPO_REGION_SPAN_WEIGHT * span;
-	if (!isfinite(weight) || weight <= 0.0 || weight > 1.0) {
-		return false;
-	}
-	*out_weight = weight;
-	return true;
-}
-
 static bool add_to_group(struct bpma_tempo_consensus *consensus,
-	const struct bpma_tempo_candidate *candidate, double weight) {
+	const struct bpma_tempo_candidate *candidate,
+	const struct bpma_tempo_selection_evidence *evidence, double weight) {
 	if (candidate->lag < consensus->minimum_lag ||
 		candidate->lag - consensus->minimum_lag >=
 			consensus->group_capacity) {
@@ -199,24 +86,35 @@ static bool add_to_group(struct bpma_tempo_consensus *consensus,
 	const size_t index = candidate->lag - consensus->minimum_lag;
 	struct tempo_group *group = &consensus->groups[index];
 	group->weighted_bpm_sum += weight * candidate->bpm;
+	group->weighted_peak_prominence_sum +=
+		weight * evidence->peak_prominence;
+	group->weighted_candidate_separation_sum +=
+		weight * evidence->candidate_separation;
+	group->weighted_harmonic_strength_sum +=
+		weight * evidence->harmonic_strength;
 	group->weight_sum += weight;
 	++group->region_count;
 	group->representative_lag = candidate->lag;
-	return isfinite(group->weighted_bpm_sum) && isfinite(group->weight_sum);
+	return isfinite(group->weighted_bpm_sum) &&
+	       isfinite(group->weighted_peak_prominence_sum) &&
+	       isfinite(group->weighted_candidate_separation_sum) &&
+	       isfinite(group->weighted_harmonic_strength_sum) &&
+	       isfinite(group->weight_sum);
 }
 
 static bool analyze_region(struct bpma_tempo_consensus *consensus,
 	const float *region, struct bpma_tempo_consensus_result *result,
 	double *total_weight) {
 	++result->region_count;
-	const struct region_quality quality = measure_region(consensus, region);
+	const struct bpma_tempo_region_quality quality =
+		bpma_tempo_region_measure(&consensus->region, region);
 	if (!quality.usable) {
 		return true;
 	}
 	++result->usable_region_count;
 
 	const enum bpma_tempo_status status = bpma_tempo_score(
-		consensus->tempo, region, consensus->region_size);
+		consensus->tempo, region, consensus->region.size);
 	if (status != BPMA_TEMPO_OK) {
 		return false;
 	}
@@ -225,9 +123,12 @@ static bool analyze_region(struct bpma_tempo_consensus *consensus,
 	if (candidate == NULL) {
 		return true;
 	}
+	struct bpma_tempo_selection_evidence evidence = {0};
 	double weight = 0.0;
-	if (!region_weight(&quality, candidate, &weight) ||
-		!add_to_group(consensus, candidate, weight)) {
+	if (!bpma_tempo_measure_selection_evidence(
+		    consensus->tempo, &evidence) ||
+		!bpma_tempo_region_weight(&quality, candidate, &weight) ||
+		!add_to_group(consensus, candidate, &evidence, weight)) {
 		return false;
 	}
 	*total_weight += weight;
@@ -263,6 +164,12 @@ static struct tempo_group compatible_group(
 		if (bpma_tempo_classify_relation(anchor_bpm, group_bpm) ==
 			BPMA_TEMPO_SAME_TIME) {
 			combined.weighted_bpm_sum += group->weighted_bpm_sum;
+			combined.weighted_peak_prominence_sum +=
+				group->weighted_peak_prominence_sum;
+			combined.weighted_candidate_separation_sum +=
+				group->weighted_candidate_separation_sum;
+			combined.weighted_harmonic_strength_sum +=
+				group->weighted_harmonic_strength_sum;
 			combined.weight_sum += group->weight_sum;
 			combined.region_count += group->region_count;
 		}
@@ -290,12 +197,27 @@ static bool finalize_consensus(struct bpma_tempo_consensus *consensus,
 
 	const double bpm = selected.weighted_bpm_sum / selected.weight_sum;
 	const double agreement = selected.weight_sum / total_weight;
-	if (!isfinite(bpm) || !isfinite(agreement) || agreement < 0.0 ||
-		agreement > 1.0) {
+	const double peak_prominence =
+		selected.weighted_peak_prominence_sum / selected.weight_sum;
+	const double candidate_separation =
+		selected.weighted_candidate_separation_sum /
+		selected.weight_sum;
+	const double harmonic_strength =
+		selected.weighted_harmonic_strength_sum / selected.weight_sum;
+	if (!isfinite(bpm) || !isfinite(agreement) ||
+		!isfinite(peak_prominence) || !isfinite(candidate_separation) ||
+		!isfinite(harmonic_strength) || agreement < 0.0 ||
+		agreement > 1.0 || peak_prominence < 0.0 ||
+		peak_prominence > 1.0 || candidate_separation < 0.0 ||
+		candidate_separation > 1.0 || harmonic_strength < 0.0 ||
+		harmonic_strength > 1.0) {
 		return false;
 	}
 	result->bpm = bpm;
 	result->agreement = (float)agreement;
+	result->peak_prominence = (float)peak_prominence;
+	result->candidate_separation = (float)candidate_separation;
+	result->harmonic_strength = (float)harmonic_strength;
 	result->agreeing_region_count = selected.region_count;
 	result->valid = true;
 	result->conflicting = agreement < BPMA_TEMPO_CONFLICT_AGREEMENT;
@@ -324,9 +246,21 @@ enum bpma_tempo_status bpma_tempo_consensus_analyze(
 	const bool has_global_candidate = global_candidate != NULL;
 	const double global_bpm =
 		has_global_candidate ? global_candidate->bpm : 0.0;
-	if (envelope_count < consensus->region_size) {
+	struct bpma_tempo_selection_evidence global_evidence = {0};
+	if (has_global_candidate &&
+		!bpma_tempo_measure_selection_evidence(
+			consensus->tempo, &global_evidence)) {
+		return BPMA_TEMPO_INVALID_DATA;
+	}
+	if (envelope_count < consensus->region.size) {
 		if (has_global_candidate) {
 			out_result->bpm = global_bpm;
+			out_result->peak_prominence =
+				global_evidence.peak_prominence;
+			out_result->candidate_separation =
+				global_evidence.candidate_separation;
+			out_result->harmonic_strength =
+				global_evidence.harmonic_strength;
 			out_result->valid = true;
 			out_result->used_global_fallback = true;
 		}
@@ -334,17 +268,17 @@ enum bpma_tempo_status bpma_tempo_consensus_analyze(
 	}
 
 	double total_weight = 0.0;
-	const size_t maximum_start = envelope_count - consensus->region_size;
+	const size_t maximum_start = envelope_count - consensus->region.size;
 	size_t start = 0;
 	for (;;) {
 		if (!analyze_region(consensus, &conditioned_envelope[start],
 			    out_result, &total_weight)) {
 			return BPMA_TEMPO_INVALID_DATA;
 		}
-		if (maximum_start - start < consensus->region_stride) {
+		if (maximum_start - start < consensus->region.stride) {
 			break;
 		}
-		start += consensus->region_stride;
+		start += consensus->region.stride;
 	}
 	if (start != maximum_start &&
 		!analyze_region(consensus, &conditioned_envelope[maximum_start],

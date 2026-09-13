@@ -1,5 +1,4 @@
 #include "analysis/tempo.h"
-
 #include "analysis/tempo_harmonic.h"
 
 #include <float.h>
@@ -9,7 +8,6 @@
 
 static const double BPMA_TEMPO_CORRELATION_ROUNDOFF = 64.0 * DBL_EPSILON;
 static const double BPMA_TEMPO_INTERPOLATION_ROUNDOFF = 64.0 * DBL_EPSILON;
-
 struct bpma_tempo {
 	float *scores;
 	struct bpma_tempo_candidate candidates[BPMA_TEMPO_MAX_CANDIDATES];
@@ -302,8 +300,18 @@ static bool extract_candidates(struct bpma_tempo *tempo) {
 			!isfinite(bpm)) {
 			return false;
 		}
+		float adjacent_score = 0.0F;
+		if (index > 0) {
+			adjacent_score =
+				fmaxf(adjacent_score, tempo->scores[index - 1]);
+		}
+		if (index + 1 < tempo->score_count) {
+			adjacent_score =
+				fmaxf(adjacent_score, tempo->scores[index + 1]);
+		}
 		const struct bpma_tempo_candidate candidate = {
 			.score = tempo->scores[index],
+			.prominence = tempo->scores[index] - adjacent_score,
 			.lag = lag,
 			.refined_lag = refined_lag,
 			.bpm = bpm,

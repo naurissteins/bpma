@@ -77,7 +77,9 @@ static void test_short_global_fallback(void) {
 		"short consensus analysis failed");
 	expect(result.valid && result.used_global_fallback &&
 			fabs(result.bpm - 120.0) < 0.5 &&
-			result.region_count == 0 && result.agreement == 0.0F,
+			result.region_count == 0 && result.agreement == 0.0F &&
+			result.peak_prominence > 0.0F &&
+			result.harmonic_strength > 0.0F,
 		"short input did not use the documented global fallback");
 	bpma_tempo_consensus_destroy(consensus);
 }
@@ -222,7 +224,13 @@ static void test_amplitude_independent_consensus(void) {
 		"amplitude consensus analysis failed");
 	expect(quiet_result.valid && loud_result.valid &&
 			quiet_result.bpm == loud_result.bpm &&
-			quiet_result.agreement == loud_result.agreement,
+			quiet_result.agreement == loud_result.agreement &&
+			quiet_result.peak_prominence ==
+				loud_result.peak_prominence &&
+			quiet_result.candidate_separation ==
+				loud_result.candidate_separation &&
+			quiet_result.harmonic_strength ==
+				loud_result.harmonic_strength,
 		"raw amplitude changed regional consensus weight");
 	bpma_tempo_consensus_destroy(consensus);
 }

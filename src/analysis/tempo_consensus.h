@@ -14,6 +14,9 @@ enum {
 struct bpma_tempo_consensus_result {
 	double bpm;
 	float agreement;
+	float peak_prominence;
+	float candidate_separation;
+	float harmonic_strength;
 	size_t region_count;
 	size_t usable_region_count;
 	size_t contributing_region_count;

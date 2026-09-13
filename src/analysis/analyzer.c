@@ -37,6 +37,7 @@ struct bpma_analyzer {
 	void *observer_context;
 	struct bpma_signal_quality signal_quality;
 	struct bpma_tempo_consensus_result tempo_consensus_result;
+	struct bpm_result result;
 	enum analyzer_state state;
 };
 
@@ -295,6 +296,14 @@ enum bpma_analyzer_status bpma_analyzer_finish(struct bpma_analyzer *analyzer) {
 			return BPMA_ANALYZER_ANALYSIS_FAILED;
 		}
 	}
+	if (bpma_result_evaluate(&analyzer->signal_quality,
+		    &analyzer->tempo_consensus_result,
+		    &analyzer->result) != BPMA_RESULT_OK) {
+		free(analyzer->conditioned_envelope);
+		analyzer->conditioned_envelope = NULL;
+		analyzer->state = ANALYZER_FAILED;
+		return BPMA_ANALYZER_ANALYSIS_FAILED;
+	}
 
 	analyzer->conditioned_count = envelope_count;
 	analyzer->buffered_samples = 0;
@@ -360,6 +369,16 @@ bool bpma_analyzer_tempo_consensus(const struct bpma_analyzer *analyzer,
 		return false;
 	}
 	*out_result = analyzer->tempo_consensus_result;
+	return true;
+}
+
+bool bpma_analyzer_result(
+	const struct bpma_analyzer *analyzer, struct bpm_result *out_result) {
+	if (analyzer == NULL || out_result == NULL ||
+		analyzer->state != ANALYZER_FINISHED) {
+		return false;
+	}
+	*out_result = analyzer->result;
 	return true;
 }
 

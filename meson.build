@@ -49,10 +49,13 @@ bpma_core = static_library(
   'src/analysis/condition.c',
   'src/analysis/fft.c',
   'src/analysis/onset.c',
+  'src/analysis/result.c',
   'src/analysis/spectrum.c',
   'src/analysis/tempo.c',
   'src/analysis/tempo_consensus.c',
+  'src/analysis/tempo_evidence.c',
   'src/analysis/tempo_harmonic.c',
+  'src/analysis/tempo_region.c',
   'src/audio/downmix.c',
   'src/audio/file.c',
   dependencies: [sndfile_dependency, kissfft_dependency, math_dependency],
@@ -108,6 +111,14 @@ analyzer_flux_test = executable(
 
 test('analyzer-flux', analyzer_flux_test, suite: 'analysis')
 
+analyzer_result_test = executable(
+  'analyzer-result-test',
+  'tests/analyzer_result_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('analyzer-result', analyzer_result_test, suite: 'analysis')
+
 condition_test = executable(
   'condition-test',
   'tests/condition_test.c',
@@ -147,6 +158,14 @@ tempo_consensus_test = executable(
 )
 
 test('tempo-consensus', tempo_consensus_test, suite: 'analysis')
+
+result_test = executable(
+  'result-test',
+  'tests/result_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('result', result_test, suite: 'analysis')
 
 fft_test = executable(
   'fft-test',

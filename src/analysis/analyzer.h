@@ -1,8 +1,7 @@
 #ifndef BPMA_ANALYSIS_ANALYZER_H
 #define BPMA_ANALYSIS_ANALYZER_H
 
-#include "analysis/condition.h"
-#include "analysis/tempo_consensus.h"
+#include "analysis/result.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -54,6 +53,8 @@ bool bpma_analyzer_signal_quality(const struct bpma_analyzer *analyzer,
 	struct bpma_signal_quality *out_quality);
 bool bpma_analyzer_tempo_consensus(const struct bpma_analyzer *analyzer,
 	struct bpma_tempo_consensus_result *out_result);
+bool bpma_analyzer_result(
+	const struct bpma_analyzer *analyzer, struct bpm_result *out_result);
 size_t bpma_analyzer_maximum_envelope_count(
 	const struct bpma_analyzer *analyzer);
 
