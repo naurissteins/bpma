@@ -236,6 +236,10 @@ static void test_invalid_and_insufficient_data(void) {
 				NULL &&
 			first_lag == 0 && score_count == 0,
 		"insufficient scoring exposed stale scores");
+	size_t candidate_count = 7;
+	expect(bpma_tempo_candidates(tempo, &candidate_count) == NULL &&
+			candidate_count == 0,
+		"insufficient scoring exposed stale candidates");
 	invalid[0] = NAN;
 	expect(bpma_tempo_score(
 		       tempo, invalid, sizeof(invalid) / sizeof(invalid[0])) ==
@@ -255,7 +259,9 @@ static void test_invalid_and_insufficient_data(void) {
 		"null scoring arguments were accepted");
 	expect(!bpma_tempo_grid(NULL, NULL) &&
 			bpma_tempo_periodicity(
-				NULL, &first_lag, &score_count) == NULL,
+				NULL, &first_lag, &score_count) == NULL &&
+			bpma_tempo_candidates(NULL, &candidate_count) == NULL &&
+			bpma_tempo_candidates(tempo, NULL) == NULL,
 		"null accessors were accepted");
 	bpma_tempo_destroy(tempo);
 	bpma_tempo_destroy(NULL);

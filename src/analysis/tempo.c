@@ -6,9 +6,11 @@
 #include <stdlib.h>
 
 static const double BPMA_TEMPO_CORRELATION_ROUNDOFF = 64.0 * DBL_EPSILON;
+static const double BPMA_TEMPO_INTERPOLATION_ROUNDOFF = 64.0 * DBL_EPSILON;
 
 struct bpma_tempo {
 	float *scores;
+	struct bpma_tempo_candidate candidates[BPMA_TEMPO_MAX_CANDIDATES];
 	double minimum_bpm;
 	double maximum_bpm;
 	size_t hop_size;
@@ -16,6 +18,7 @@ struct bpma_tempo {
 	size_t maximum_lag;
 	size_t score_count;
 	uint32_t sample_rate;
+	size_t candidate_count;
 	bool scored;
 };
 
@@ -208,12 +211,112 @@ static bool correlation_at_lag(
 	return true;
 }
 
+static bool is_local_maximum(const float *scores, size_t count, size_t index) {
+	if (scores[index] <= 0.0F) {
+		return false;
+	}
+	if (count == 1) {
+		return true;
+	}
+	if (index == 0) {
+		return scores[index] > scores[index + 1];
+	}
+	if (index + 1 == count) {
+		return scores[index] > scores[index - 1];
+	}
+	return scores[index] > scores[index - 1] &&
+	       scores[index] > scores[index + 1];
+}
+
+static double refine_lag(const struct bpma_tempo *tempo, size_t score_index) {
+	const double lag = (double)(tempo->minimum_lag + score_index);
+	if (score_index == 0 || score_index + 1 == tempo->score_count) {
+		return lag;
+	}
+
+	const double left = (double)tempo->scores[score_index - 1];
+	const double center = (double)tempo->scores[score_index];
+	const double right = (double)tempo->scores[score_index + 1];
+	const double curvature = left - 2.0 * center + right;
+	const double scale =
+		fmax(1.0, fmax(fabs(left), fmax(fabs(center), fabs(right))));
+	if (!isfinite(curvature) ||
+		fabs(curvature) <= BPMA_TEMPO_INTERPOLATION_ROUNDOFF * scale) {
+		return lag;
+	}
+
+	const double offset = 0.5 * (left - right) / curvature;
+	const double refined = lag + offset;
+	if (!isfinite(offset) || fabs(offset) > 0.5 || !isfinite(refined) ||
+		refined < (double)tempo->minimum_lag ||
+		refined > (double)tempo->maximum_lag) {
+		return lag;
+	}
+	return refined;
+}
+
+static bool candidate_precedes(const struct bpma_tempo_candidate *candidate,
+	const struct bpma_tempo_candidate *other) {
+	return candidate->score > other->score ||
+	       (candidate->score == other->score &&
+		       candidate->lag < other->lag);
+}
+
+static void insert_candidate(struct bpma_tempo *tempo,
+	const struct bpma_tempo_candidate *candidate) {
+	size_t position = 0;
+	while (position < tempo->candidate_count &&
+		!candidate_precedes(candidate, &tempo->candidates[position])) {
+		++position;
+	}
+	if (position >= BPMA_TEMPO_MAX_CANDIDATES) {
+		return;
+	}
+
+	if (tempo->candidate_count < BPMA_TEMPO_MAX_CANDIDATES) {
+		++tempo->candidate_count;
+	}
+	for (size_t index = tempo->candidate_count - 1; index > position;
+		--index) {
+		tempo->candidates[index] = tempo->candidates[index - 1];
+	}
+	tempo->candidates[position] = *candidate;
+}
+
+static bool extract_candidates(struct bpma_tempo *tempo) {
+	tempo->candidate_count = 0;
+	for (size_t index = 0; index < tempo->score_count; ++index) {
+		if (!is_local_maximum(
+			    tempo->scores, tempo->score_count, index)) {
+			continue;
+		}
+
+		const size_t lag = tempo->minimum_lag + index;
+		const double refined_lag = refine_lag(tempo, index);
+		double bpm = 0.0;
+		if (bpma_tempo_lag_to_bpm(tempo, refined_lag, &bpm) !=
+				BPMA_TEMPO_OK ||
+			!isfinite(bpm)) {
+			return false;
+		}
+		const struct bpma_tempo_candidate candidate = {
+			.score = tempo->scores[index],
+			.lag = lag,
+			.refined_lag = refined_lag,
+			.bpm = bpm,
+		};
+		insert_candidate(tempo, &candidate);
+	}
+	return true;
+}
+
 enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 	const float *conditioned_envelope, size_t envelope_count) {
 	if (tempo == NULL || conditioned_envelope == NULL) {
 		return BPMA_TEMPO_INVALID_ARGUMENT;
 	}
 	tempo->scored = false;
+	tempo->candidate_count = 0;
 	if (envelope_count <= tempo->maximum_lag ||
 		envelope_count - tempo->maximum_lag < 2) {
 		return BPMA_TEMPO_INSUFFICIENT_DATA;
@@ -228,6 +331,9 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 			    lag, &tempo->scores[index])) {
 			return BPMA_TEMPO_INVALID_DATA;
 		}
+	}
+	if (!extract_candidates(tempo)) {
+		return BPMA_TEMPO_INVALID_DATA;
 	}
 	tempo->scored = true;
 	return BPMA_TEMPO_OK;
@@ -246,6 +352,19 @@ const float *bpma_tempo_periodicity(const struct bpma_tempo *tempo,
 	*out_first_lag = tempo->minimum_lag;
 	*out_count = tempo->score_count;
 	return tempo->scores;
+}
+
+const struct bpma_tempo_candidate *bpma_tempo_candidates(
+	const struct bpma_tempo *tempo, size_t *out_count) {
+	if (out_count == NULL) {
+		return NULL;
+	}
+	if (tempo == NULL || !tempo->scored || tempo->candidate_count == 0) {
+		*out_count = 0;
+		return NULL;
+	}
+	*out_count = tempo->candidate_count;
+	return tempo->candidates;
 }
 
 void bpma_tempo_destroy(struct bpma_tempo *tempo) {
