@@ -87,18 +87,21 @@ static bool add_evidence(const struct score_grid *grid,
 static bool score_candidate(
 	const struct score_grid *grid, struct bpma_tempo_candidate *candidate) {
 	if (!isfinite(candidate->score) || candidate->score <= 0.0F ||
+		!isfinite(candidate->refined_score) ||
+		candidate->refined_score < -1.0F ||
+		candidate->refined_score > 1.0F ||
 		candidate->lag < grid->first_lag ||
 		candidate->lag - grid->first_lag >= grid->count ||
 		!isfinite(candidate->refined_lag) ||
-		candidate->refined_lag < (double)grid->first_lag ||
+		candidate->refined_lag < (double)grid->first_lag - 1.0 ||
 		candidate->refined_lag >
-			(double)(grid->first_lag + grid->count - 1) ||
+			(double)(grid->first_lag + grid->count) ||
 		!isfinite(candidate->bpm) || candidate->bpm <= 0.0) {
 		return false;
 	}
 
-	double weighted_score =
-		BPMA_TEMPO_FUNDAMENTAL_WEIGHT * (double)candidate->score;
+	double weighted_score = BPMA_TEMPO_FUNDAMENTAL_WEIGHT *
+				fmax(0.0, (double)candidate->refined_score);
 	const struct evidence_target second_period = {
 		.lag = candidate->refined_lag * 2.0,
 		.weight = BPMA_TEMPO_SECOND_PERIOD_WEIGHT,
