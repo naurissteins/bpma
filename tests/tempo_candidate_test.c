@@ -51,6 +51,9 @@ static const struct bpma_tempo_candidate *checked_candidates(
 	for (size_t index = 0; index < *out_count; ++index) {
 		expect(isfinite(items[index].score) &&
 				items[index].score > 0.0F &&
+				isfinite(items[index].harmonic_score) &&
+				items[index].harmonic_score >= 0.0F &&
+				items[index].harmonic_score <= 1.0F &&
 				items[index].lag >= 25 &&
 				items[index].lag <= 100 &&
 				isfinite(items[index].refined_lag) &&
@@ -232,14 +235,16 @@ static void test_failed_score_clears_candidates(void) {
 		"candidate lifecycle scoring failed");
 	size_t candidate_count = 0;
 	expect(bpma_tempo_candidates(tempo, &candidate_count) != NULL &&
-			candidate_count > 0,
+			candidate_count > 0 &&
+			bpma_tempo_selected_candidate(tempo) != NULL,
 		"successful score did not publish candidates");
 	envelope[0] = NAN;
 	expect(bpma_tempo_score(tempo, envelope, TEST_ENVELOPE_COUNT) ==
 				BPMA_TEMPO_INVALID_DATA &&
 			bpma_tempo_candidates(tempo, &candidate_count) ==
 				NULL &&
-			candidate_count == 0,
+			candidate_count == 0 &&
+			bpma_tempo_selected_candidate(tempo) == NULL,
 		"failed score exposed stale candidates");
 	bpma_tempo_destroy(tempo);
 }
