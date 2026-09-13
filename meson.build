@@ -78,6 +78,21 @@ bpma = executable(
 test('cli-help', bpma, args: ['--help'], suite: 'cli')
 test('cli-version', bpma, args: ['--version'], suite: 'cli')
 
+cli_result_test = executable(
+  'cli-result-test',
+  'tests/cli_result_test.c',
+  c_args: ['-D_XOPEN_SOURCE=700'],
+  dependencies: [sndfile_dependency, math_dependency],
+)
+
+test(
+  'cli-result',
+  cli_result_test,
+  args: [bpma],
+  suite: 'cli',
+  timeout: 60,
+)
+
 audio_file_test = executable(
   'audio-file-test',
   'tests/audio_file_test.c',
