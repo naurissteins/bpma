@@ -1,4 +1,5 @@
 #include "analysis/tempo.h"
+#include "analysis/tempo_harmonic.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -220,7 +221,7 @@ static void test_missing_beats(void) {
 	bpma_tempo_destroy(tempo);
 }
 
-static void test_no_center_tempo_prior(void) {
+static void test_strong_evidence_overrides_prior(void) {
 	static const struct {
 		size_t period;
 		double bpm;
@@ -247,6 +248,48 @@ static void test_no_center_tempo_prior(void) {
 	bpma_tempo_destroy(tempo);
 }
 
+static void test_weak_fast_candidate_uses_prior(void) {
+	enum { FIRST_LAG = 30, SCORE_COUNT = 70 };
+	float scores[SCORE_COUNT] = {0};
+	struct bpma_tempo_candidate candidates[] = {
+		{
+			.refined_score = 0.68F,
+			.score = 0.68F,
+			.lag = 65,
+			.refined_lag = 65.0,
+			.bpm = 110.0,
+		},
+		{
+			.refined_score = 0.55F,
+			.score = 0.55F,
+			.lag = 33,
+			.refined_lag = 32.5,
+			.bpm = 220.0,
+		},
+	};
+	scores[65 - FIRST_LAG] = 0.68F;
+	scores[33 - FIRST_LAG] = 0.55F;
+	size_t selected = 9;
+
+	expect(bpma_tempo_rank_harmonics(scores, FIRST_LAG, SCORE_COUNT,
+		       candidates, 2, &selected) &&
+			selected == 0 &&
+			candidates[1].harmonic_score >
+				candidates[0].harmonic_score,
+		"weak fast candidate did not use the tempo prior");
+
+	candidates[0].refined_score = 0.90F;
+	candidates[0].score = 0.90F;
+	candidates[1].refined_score = 0.85F;
+	candidates[1].score = 0.85F;
+	scores[65 - FIRST_LAG] = 0.90F;
+	scores[33 - FIRST_LAG] = 0.85F;
+	expect(bpma_tempo_rank_harmonics(scores, FIRST_LAG, SCORE_COUNT,
+		       candidates, 2, &selected) &&
+			selected == 1,
+		"strong fast candidate was overridden by the tempo prior");
+}
+
 static void test_empty_selection(void) {
 	float envelope[TEST_ENVELOPE_COUNT] = {0};
 	struct bpma_tempo *tempo = create_tempo();
@@ -264,7 +307,8 @@ int main(void) {
 	test_every_second_beat_accents();
 	test_subdivisions_and_amplitude_stability();
 	test_missing_beats();
-	test_no_center_tempo_prior();
+	test_strong_evidence_overrides_prior();
+	test_weak_fast_candidate_uses_prior();
 	test_empty_selection();
 	return failures == 0 ? 0 : 1;
 }
