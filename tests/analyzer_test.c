@@ -279,6 +279,7 @@ static void test_periodicity_finalization_boundary(void) {
 
 static void test_lifecycle_and_arguments(void) {
 	struct bpma_analyzer *analyzer = NULL;
+	struct bpma_tempo_consensus_result consensus = {0};
 	float sample = 0.0F;
 
 	expect(bpma_analyzer_create(UINT32_C(7999), NULL, NULL, &analyzer) ==
@@ -295,6 +296,8 @@ static void test_lifecycle_and_arguments(void) {
 		"null analyzer push was accepted");
 	expect(bpma_analyzer_finish(NULL) == BPMA_ANALYZER_INVALID_ARGUMENT,
 		"null analyzer finish was accepted");
+	expect(!bpma_analyzer_tempo_consensus(NULL, &consensus),
+		"null analyzer exposed tempo consensus");
 
 	expect(bpma_analyzer_create(UINT32_C(48000), NULL, NULL, &analyzer) ==
 			BPMA_ANALYZER_OK,
@@ -304,8 +307,14 @@ static void test_lifecycle_and_arguments(void) {
 	expect(bpma_analyzer_push(analyzer, NULL, 1) ==
 			BPMA_ANALYZER_INVALID_ARGUMENT,
 		"null samples were accepted");
+	expect(!bpma_analyzer_tempo_consensus(analyzer, &consensus),
+		"active analyzer exposed tempo consensus");
 	expect(bpma_analyzer_finish(analyzer) == BPMA_ANALYZER_OK,
 		"finish failed");
+	expect(bpma_analyzer_tempo_consensus(analyzer, &consensus) &&
+			!consensus.valid &&
+			!bpma_analyzer_tempo_consensus(analyzer, NULL),
+		"finished analyzer did not expose empty tempo consensus");
 	expect(bpma_analyzer_push(analyzer, &sample, 1) ==
 			BPMA_ANALYZER_INVALID_STATE,
 		"push after finish was accepted");

@@ -3,7 +3,7 @@
 #include "analysis/condition.h"
 #include "analysis/onset.h"
 #include "analysis/spectrum.h"
-#include "analysis/tempo.h"
+#include "analysis/tempo_consensus.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +24,7 @@ enum analyzer_state {
 struct bpma_analyzer {
 	struct bpma_spectrum *spectrum;
 	struct bpma_onset *onset;
-	struct bpma_tempo *tempo;
+	struct bpma_tempo_consensus *tempo_consensus;
 	float *frame;
 	float *conditioned_envelope;
 	size_t frame_size;
@@ -36,6 +36,7 @@ struct bpma_analyzer {
 	bpma_analyzer_spectrum_observer observer;
 	void *observer_context;
 	struct bpma_signal_quality signal_quality;
+	struct bpma_tempo_consensus_result tempo_consensus_result;
 	enum analyzer_state state;
 };
 
@@ -129,8 +130,8 @@ enum bpma_analyzer_status bpma_analyzer_create(uint32_t sample_rate,
 		.minimum_bpm = BPMA_TEMPO_DEFAULT_MINIMUM_BPM,
 		.maximum_bpm = BPMA_TEMPO_DEFAULT_MAXIMUM_BPM,
 	};
-	const enum bpma_tempo_status tempo_status =
-		bpma_tempo_create(&tempo_config, &analyzer->tempo);
+	const enum bpma_tempo_status tempo_status = bpma_tempo_consensus_create(
+		&tempo_config, &analyzer->tempo_consensus);
 	if (tempo_status != BPMA_TEMPO_OK) {
 		bpma_onset_destroy(analyzer->onset);
 		bpma_spectrum_destroy(analyzer->spectrum);
@@ -283,8 +284,9 @@ enum bpma_analyzer_status bpma_analyzer_finish(struct bpma_analyzer *analyzer) {
 	}
 	if (envelope_count > 0) {
 		const enum bpma_tempo_status tempo_status =
-			bpma_tempo_score(analyzer->tempo,
-				analyzer->conditioned_envelope, envelope_count);
+			bpma_tempo_consensus_analyze(analyzer->tempo_consensus,
+				analyzer->conditioned_envelope, envelope_count,
+				&analyzer->tempo_consensus_result);
 		if (tempo_status != BPMA_TEMPO_OK &&
 			tempo_status != BPMA_TEMPO_INSUFFICIENT_DATA) {
 			free(analyzer->conditioned_envelope);
@@ -351,6 +353,16 @@ bool bpma_analyzer_signal_quality(const struct bpma_analyzer *analyzer,
 	return true;
 }
 
+bool bpma_analyzer_tempo_consensus(const struct bpma_analyzer *analyzer,
+	struct bpma_tempo_consensus_result *out_result) {
+	if (analyzer == NULL || out_result == NULL ||
+		analyzer->state != ANALYZER_FINISHED) {
+		return false;
+	}
+	*out_result = analyzer->tempo_consensus_result;
+	return true;
+}
+
 size_t bpma_analyzer_maximum_envelope_count(
 	const struct bpma_analyzer *analyzer) {
 	return analyzer == NULL
@@ -366,7 +378,7 @@ void bpma_analyzer_destroy(struct bpma_analyzer *analyzer) {
 	free(analyzer->frame);
 	free(analyzer->conditioned_envelope);
 	bpma_onset_destroy(analyzer->onset);
-	bpma_tempo_destroy(analyzer->tempo);
+	bpma_tempo_consensus_destroy(analyzer->tempo_consensus);
 	bpma_spectrum_destroy(analyzer->spectrum);
 	free(analyzer);
 }
