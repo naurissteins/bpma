@@ -43,6 +43,7 @@ enum bpma_tempo_relation {
 };
 
 struct bpma_tempo_candidate {
+	float refined_score;  // Periodicity evidence at the refined lag
 	float score;	      // Unmodified local periodicity evidence
 	float prominence;     // Peak height above the stronger adjacent lag
 	float harmonic_score; // Weighted fundamental and related-lag evidence

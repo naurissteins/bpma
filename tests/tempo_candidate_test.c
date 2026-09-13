@@ -51,6 +51,9 @@ static const struct bpma_tempo_candidate *checked_candidates(
 	for (size_t index = 0; index < *out_count; ++index) {
 		expect(isfinite(items[index].score) &&
 				items[index].score > 0.0F &&
+				isfinite(items[index].refined_score) &&
+				items[index].refined_score >= -1.0F &&
+				items[index].refined_score <= 1.0F &&
 				isfinite(items[index].prominence) &&
 				items[index].prominence > 0.0F &&
 				items[index].prominence <= 1.0F &&
@@ -159,9 +162,9 @@ static void test_edge_and_tied_candidates(void) {
 		"minimum-lag candidate scoring failed");
 	const struct bpma_tempo_candidate *fast_edge =
 		candidate_at_lag(tempo, 25);
-	expect(fast_edge != NULL && fast_edge->refined_lag == 25.0 &&
-			near(fast_edge->bpm, 240.0, 1.0e-12),
-		"minimum-lag edge peak was not retained unrefined");
+	expect(fast_edge != NULL && near(fast_edge->refined_lag, 25.0, 0.5) &&
+			near(fast_edge->bpm, 240.0, 0.5),
+		"minimum-lag edge peak refinement drifted");
 
 	fill_fractional_periodic(envelope, 100.0);
 	expect(bpma_tempo_score(tempo, envelope, TEST_ENVELOPE_COUNT) ==
@@ -169,9 +172,20 @@ static void test_edge_and_tied_candidates(void) {
 		"maximum-lag candidate scoring failed");
 	const struct bpma_tempo_candidate *slow_edge =
 		candidate_at_lag(tempo, 100);
-	expect(slow_edge != NULL && slow_edge->refined_lag == 100.0 &&
-			near(slow_edge->bpm, 60.0, 1.0e-12),
-		"maximum-lag edge peak was not retained unrefined");
+	expect(slow_edge != NULL && near(slow_edge->refined_lag, 100.0, 0.5) &&
+			near(slow_edge->bpm, 60.0, 0.5),
+		"maximum-lag edge peak refinement drifted");
+
+	fill_fractional_periodic(envelope, 25.1);
+	expect(bpma_tempo_score(tempo, envelope, TEST_ENVELOPE_COUNT) ==
+			BPMA_TEMPO_OK,
+		"fractional boundary candidate scoring failed");
+	const struct bpma_tempo_candidate *fractional_edge =
+		candidate_at_lag(tempo, 25);
+	expect(fractional_edge != NULL &&
+			fabs(fractional_edge->refined_lag - 25.1) < 0.2 &&
+			fractional_edge->refined_score > 0.9F,
+		"fractional boundary candidate was not refined accurately");
 
 	fill_integer_periodic(envelope, 50);
 	expect(bpma_tempo_score(tempo, envelope, TEST_ENVELOPE_COUNT) ==

@@ -53,8 +53,10 @@ bpma_core = static_library(
   'src/analysis/spectrum.c',
   'src/analysis/tempo.c',
   'src/analysis/tempo_consensus.c',
+  'src/analysis/tempo_correlation.c',
   'src/analysis/tempo_evidence.c',
   'src/analysis/tempo_harmonic.c',
+  'src/analysis/tempo_refine.c',
   'src/analysis/tempo_region.c',
   'src/audio/downmix.c',
   'src/audio/file.c',
@@ -133,6 +135,19 @@ analyzer_result_test = executable(
 )
 
 test('analyzer-result', analyzer_result_test, suite: 'analysis')
+
+analyzer_matrix_test = executable(
+  'analyzer-matrix-test',
+  'tests/analyzer_matrix_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test(
+  'analyzer-matrix',
+  analyzer_matrix_test,
+  suite: 'analysis',
+  timeout: 300,
+)
 
 condition_test = executable(
   'condition-test',
