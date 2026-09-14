@@ -4,6 +4,7 @@
 #include "analysis/onset.h"
 #include "analysis/spectrum.h"
 #include "analysis/tempo_consensus.h"
+#include "analysis/tempo_fallback.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -113,6 +114,9 @@ enum bpma_analyzer_status bpma_analyzer_create(uint32_t sample_rate,
 		.magnitude_count =
 			bpma_spectrum_magnitude_count(analyzer->spectrum),
 		.maximum_envelope_count = maximum_envelope_count(analyzer),
+		.sample_rate = sample_rate,
+		.frame_size = analyzer->frame_size,
+		.first_bin = bpma_spectrum_first_bin(analyzer->spectrum),
 	};
 	const enum bpma_onset_status onset_status =
 		bpma_onset_create(&onset_config, &analyzer->onset);
@@ -270,7 +274,6 @@ enum bpma_analyzer_status bpma_analyzer_finish(struct bpma_analyzer *analyzer) {
 			return BPMA_ANALYZER_OUT_OF_MEMORY;
 		}
 	}
-
 	const struct bpma_condition_config config = {
 		.sample_rate = analyzer->sample_rate,
 		.hop_size = analyzer->hop_size,
@@ -283,26 +286,18 @@ enum bpma_analyzer_status bpma_analyzer_finish(struct bpma_analyzer *analyzer) {
 		analyzer->state = ANALYZER_FAILED;
 		return BPMA_ANALYZER_ANALYSIS_FAILED;
 	}
-	if (envelope_count > 0) {
-		const enum bpma_tempo_status tempo_status =
-			bpma_tempo_consensus_analyze(analyzer->tempo_consensus,
-				analyzer->conditioned_envelope, envelope_count,
-				&analyzer->tempo_consensus_result);
-		if (tempo_status != BPMA_TEMPO_OK &&
-			tempo_status != BPMA_TEMPO_INSUFFICIENT_DATA) {
-			free(analyzer->conditioned_envelope);
-			analyzer->conditioned_envelope = NULL;
-			analyzer->state = ANALYZER_FAILED;
-			return BPMA_ANALYZER_ANALYSIS_FAILED;
-		}
-	}
-	if (bpma_result_evaluate(&analyzer->signal_quality,
-		    &analyzer->tempo_consensus_result,
-		    &analyzer->result) != BPMA_RESULT_OK) {
+	const enum bpma_tempo_fallback_status tempo_status =
+		bpma_tempo_fallback_analyze(&config, analyzer->onset,
+			analyzer->conditioned_envelope, envelope_count,
+			&analyzer->signal_quality, analyzer->tempo_consensus,
+			&analyzer->tempo_consensus_result, &analyzer->result);
+	if (tempo_status != BPMA_TEMPO_FALLBACK_OK) {
 		free(analyzer->conditioned_envelope);
 		analyzer->conditioned_envelope = NULL;
 		analyzer->state = ANALYZER_FAILED;
-		return BPMA_ANALYZER_ANALYSIS_FAILED;
+		return tempo_status == BPMA_TEMPO_FALLBACK_OUT_OF_MEMORY
+			       ? BPMA_ANALYZER_OUT_OF_MEMORY
+			       : BPMA_ANALYZER_ANALYSIS_FAILED;
 	}
 
 	analyzer->conditioned_count = envelope_count;

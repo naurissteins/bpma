@@ -2,6 +2,11 @@
 #define BPMA_ANALYSIS_ONSET_H
 
 #include <stddef.h>
+#include <stdint.h>
+
+enum {
+	BPMA_ONSET_BAND_COUNT = 6,
+};
 
 enum bpma_onset_status {
 	BPMA_ONSET_OK = 0,
@@ -18,6 +23,9 @@ struct bpma_onset;
 struct bpma_onset_config {
 	size_t magnitude_count;
 	size_t maximum_envelope_count;
+	uint32_t sample_rate;
+	size_t frame_size;
+	size_t first_bin;
 };
 
 enum bpma_onset_status bpma_onset_create(
@@ -34,6 +42,8 @@ enum bpma_onset_status bpma_onset_process(struct bpma_onset *onset,
 // returned storage is borrowed until reserve or destruction
 const float *bpma_onset_envelope(
 	const struct bpma_onset *onset, size_t *out_count);
+const float *bpma_onset_band_envelope(
+	const struct bpma_onset *onset, size_t band_index, size_t *out_count);
 size_t bpma_onset_maximum_envelope_count(const struct bpma_onset *onset);
 
 void bpma_onset_destroy(struct bpma_onset *onset);
