@@ -3,11 +3,13 @@
 #include "analysis/tempo_evidence.h"
 #include "analysis/tempo_region.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 static const double BPMA_TEMPO_CONFLICT_AGREEMENT = 0.60;
+static const double BPMA_TEMPO_CONSENSUS_ROUNDOFF = 64.0 * DBL_EPSILON;
 
 struct tempo_group {
 	double weighted_bpm_sum;
@@ -207,20 +209,24 @@ static bool finalize_consensus(struct bpma_tempo_consensus *consensus,
 	if (!isfinite(bpm) || !isfinite(agreement) ||
 		!isfinite(peak_prominence) || !isfinite(candidate_separation) ||
 		!isfinite(harmonic_strength) || agreement < 0.0 ||
-		agreement > 1.0 || peak_prominence < 0.0 ||
-		peak_prominence > 1.0 || candidate_separation < 0.0 ||
-		candidate_separation > 1.0 || harmonic_strength < 0.0 ||
-		harmonic_strength > 1.0) {
+		agreement > 1.0 + BPMA_TEMPO_CONSENSUS_ROUNDOFF ||
+		peak_prominence < 0.0 ||
+		peak_prominence > 1.0 + BPMA_TEMPO_CONSENSUS_ROUNDOFF ||
+		candidate_separation < 0.0 ||
+		candidate_separation > 1.0 + BPMA_TEMPO_CONSENSUS_ROUNDOFF ||
+		harmonic_strength < 0.0 ||
+		harmonic_strength > 1.0 + BPMA_TEMPO_CONSENSUS_ROUNDOFF) {
 		return false;
 	}
+	// Compatible and total weights can differ by one rounding step
 	result->bpm = bpm;
-	result->agreement = (float)agreement;
-	result->peak_prominence = (float)peak_prominence;
-	result->candidate_separation = (float)candidate_separation;
-	result->harmonic_strength = (float)harmonic_strength;
+	result->agreement = (float)fmin(1.0, agreement);
+	result->peak_prominence = (float)fmin(1.0, peak_prominence);
+	result->candidate_separation = (float)fmin(1.0, candidate_separation);
+	result->harmonic_strength = (float)fmin(1.0, harmonic_strength);
 	result->agreeing_region_count = selected.region_count;
 	result->valid = true;
-	result->conflicting = agreement < BPMA_TEMPO_CONFLICT_AGREEMENT;
+	result->conflicting = result->agreement < BPMA_TEMPO_CONFLICT_AGREEMENT;
 	return true;
 }
 

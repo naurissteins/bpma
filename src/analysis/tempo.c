@@ -2,6 +2,7 @@
 #include "analysis/tempo_correlation.h"
 #include "analysis/tempo_fourier.h"
 #include "analysis/tempo_harmonic.h"
+#include "analysis/tempo_interval.h"
 #include "analysis/tempo_refine.h"
 
 #include <float.h>
@@ -79,7 +80,9 @@ enum bpma_tempo_status bpma_tempo_create(
 		!isfinite(config->maximum_bpm) || config->minimum_bpm <= 0.0 ||
 		config->maximum_bpm <= config->minimum_bpm ||
 		(config->periodicity_method != BPMA_TEMPO_AUTOCORRELATION &&
-			config->periodicity_method != BPMA_TEMPO_FOURIER)) {
+			config->periodicity_method != BPMA_TEMPO_FOURIER &&
+			config->periodicity_method !=
+				BPMA_TEMPO_ONSET_INTERVAL)) {
 		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
 	}
 
@@ -109,9 +112,13 @@ enum bpma_tempo_status bpma_tempo_create(
 	tempo->maximum_lag = bounds.maximum;
 	tempo->score_count = score_count;
 	tempo->sample_rate = config->sample_rate;
-	tempo->score = config->periodicity_method == BPMA_TEMPO_FOURIER
-			       ? bpma_tempo_fourier_score
-			       : bpma_tempo_correlation;
+	if (config->periodicity_method == BPMA_TEMPO_FOURIER) {
+		tempo->score = bpma_tempo_fourier_score;
+	} else if (config->periodicity_method == BPMA_TEMPO_ONSET_INTERVAL) {
+		tempo->score = bpma_tempo_interval_score;
+	} else {
+		tempo->score = bpma_tempo_correlation;
+	}
 	*out_tempo = tempo;
 	return BPMA_TEMPO_OK;
 }
@@ -310,7 +317,7 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 	if (!bpma_tempo_rank_harmonics(tempo->scores, tempo->minimum_lag,
 		    tempo->score_count, tempo->candidates,
 		    tempo->candidate_count,
-		    tempo->score == bpma_tempo_fourier_score,
+		    tempo->score != bpma_tempo_correlation,
 		    &tempo->selected_candidate_index)) {
 		return BPMA_TEMPO_INVALID_DATA;
 	}
