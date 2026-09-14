@@ -25,8 +25,9 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 	struct bpm_result *out_result);
 
 bool bpma_tempo_fallback_corroborate(struct bpm_result *result,
-	struct bpma_tempo_consensus_result *fourier,
+	struct bpma_tempo_consensus_result *corroborator,
 	const struct bpma_tempo_consensus_result *first_reference,
-	const struct bpma_tempo_consensus_result *second_reference);
+	const struct bpma_tempo_consensus_result *second_reference,
+	size_t minimum_reference_regions);
 
 #endif

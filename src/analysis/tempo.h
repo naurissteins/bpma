@@ -23,6 +23,7 @@ enum bpma_tempo_status {
 enum bpma_tempo_periodicity_method {
 	BPMA_TEMPO_AUTOCORRELATION = 0,
 	BPMA_TEMPO_FOURIER,
+	BPMA_TEMPO_ONSET_INTERVAL,
 	BPMA_TEMPO_PERIODICITY_METHOD_COUNT,
 };
 

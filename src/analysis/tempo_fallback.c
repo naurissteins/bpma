@@ -5,7 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const double BPMA_TEMPO_FOURIER_FALLBACK_MAXIMUM_BPM = 180.0;
+static const double BPMA_TEMPO_CORROBORATION_MAXIMUM_BPM = 180.0;
+static const size_t BPMA_TEMPO_INTERVAL_MINIMUM_REFERENCE_REGIONS = 2;
 
 static bool tempo_analysis_completed(enum bpma_tempo_status status) {
 	return status == BPMA_TEMPO_OK ||
@@ -40,8 +41,9 @@ static bool analyze_fallback(const struct bpma_signal_quality *signal_quality,
 		       out_result) == BPMA_RESULT_OK;
 }
 
-static enum bpma_tempo_fallback_status analyze_fourier_fallback(
+static enum bpma_tempo_fallback_status analyze_periodicity_fallback(
 	const struct bpma_condition_config *config,
+	enum bpma_tempo_periodicity_method periodicity_method,
 	const struct bpma_signal_quality *signal_quality, const float *envelope,
 	size_t count, struct bpma_tempo_consensus_result *out_consensus,
 	struct bpm_result *out_result) {
@@ -50,7 +52,7 @@ static enum bpma_tempo_fallback_status analyze_fourier_fallback(
 		.hop_size = config->hop_size,
 		.minimum_bpm = BPMA_TEMPO_DEFAULT_MINIMUM_BPM,
 		.maximum_bpm = BPMA_TEMPO_DEFAULT_MAXIMUM_BPM,
-		.periodicity_method = BPMA_TEMPO_FOURIER,
+		.periodicity_method = periodicity_method,
 	};
 	struct bpma_tempo_consensus *consensus = NULL;
 	const enum bpma_tempo_status create_status =
@@ -76,35 +78,66 @@ static bool consensus_is_related(
 }
 
 static const struct bpma_tempo_consensus_result *corroborating_consensus(
-	const struct bpma_tempo_consensus_result *fourier,
+	const struct bpma_tempo_consensus_result *corroborator,
 	const struct bpma_tempo_consensus_result *first_reference,
 	const struct bpma_tempo_consensus_result *second_reference) {
-	if (consensus_is_related(first_reference, fourier)) {
+	if (consensus_is_related(first_reference, corroborator)) {
 		return first_reference;
 	}
-	return consensus_is_related(second_reference, fourier)
+	return consensus_is_related(second_reference, corroborator)
 		       ? second_reference
 		       : NULL;
 }
 
 bool bpma_tempo_fallback_corroborate(struct bpm_result *result,
-	struct bpma_tempo_consensus_result *fourier,
+	struct bpma_tempo_consensus_result *corroborator,
 	const struct bpma_tempo_consensus_result *first_reference,
-	const struct bpma_tempo_consensus_result *second_reference) {
-	if (result == NULL || fourier == NULL || first_reference == NULL ||
+	const struct bpma_tempo_consensus_result *second_reference,
+	size_t minimum_reference_regions) {
+	if (result == NULL || corroborator == NULL || first_reference == NULL ||
 		second_reference == NULL || !result->valid) {
 		return false;
 	}
 	const struct bpma_tempo_consensus_result *reference =
 		corroborating_consensus(
-			fourier, first_reference, second_reference);
+			corroborator, first_reference, second_reference);
 	if (reference == NULL ||
-		reference->bpm > BPMA_TEMPO_FOURIER_FALLBACK_MAXIMUM_BPM) {
+		reference->agreeing_region_count < minimum_reference_regions ||
+		reference->bpm > BPMA_TEMPO_CORROBORATION_MAXIMUM_BPM) {
 		return false;
 	}
-	fourier->bpm = reference->bpm;
+	corroborator->bpm = reference->bpm;
 	result->bpm = reference->bpm;
 	return true;
+}
+
+static enum bpma_tempo_fallback_status analyze_corroborator(
+	const struct bpma_condition_config *config,
+	enum bpma_tempo_periodicity_method periodicity_method,
+	const struct bpma_signal_quality *signal_quality, const float *envelope,
+	size_t count, const struct bpma_tempo_consensus_result *first_reference,
+	const struct bpma_tempo_consensus_result *second_reference,
+	struct bpma_tempo_consensus_result *out_consensus,
+	struct bpm_result *out_result, bool *out_accepted) {
+	struct bpma_tempo_consensus_result corroborator_consensus = {0};
+	struct bpm_result corroborator_result = {0};
+	const enum bpma_tempo_fallback_status status =
+		analyze_periodicity_fallback(config, periodicity_method,
+			signal_quality, envelope, count,
+			&corroborator_consensus, &corroborator_result);
+	const size_t minimum_reference_regions =
+		periodicity_method == BPMA_TEMPO_ONSET_INTERVAL
+			? BPMA_TEMPO_INTERVAL_MINIMUM_REFERENCE_REGIONS
+			: 0;
+	*out_accepted = status == BPMA_TEMPO_FALLBACK_OK &&
+			bpma_tempo_fallback_corroborate(&corroborator_result,
+				&corroborator_consensus, first_reference,
+				second_reference, minimum_reference_regions);
+	if (*out_accepted) {
+		*out_consensus = corroborator_consensus;
+		*out_result = corroborator_result;
+	}
+	return status;
 }
 
 enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
@@ -130,21 +163,24 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 	}
 	const struct bpma_tempo_consensus_result primary_consensus =
 		*out_consensus;
-	struct bpma_tempo_consensus_result fourier_consensus = {0};
-	struct bpm_result fourier_result = {0};
-	status = analyze_fourier_fallback(config, signal_quality,
-		conditioned_envelope, envelope_count, &fourier_consensus,
-		&fourier_result);
-	if (status == BPMA_TEMPO_FALLBACK_OUT_OF_MEMORY) {
-		return status;
-	}
-	if (status == BPMA_TEMPO_FALLBACK_OK &&
-		bpma_tempo_fallback_corroborate(&fourier_result,
-			&fourier_consensus, &primary_consensus,
-			&primary_consensus)) {
-		*out_consensus = fourier_consensus;
-		*out_result = fourier_result;
-		return status;
+	bool corroborated = false;
+	const enum bpma_tempo_periodicity_method corroborators[] = {
+		BPMA_TEMPO_FOURIER,
+		BPMA_TEMPO_ONSET_INTERVAL,
+	};
+	for (size_t index = 0;
+		index < sizeof(corroborators) / sizeof(corroborators[0]);
+		++index) {
+		status = analyze_corroborator(config, corroborators[index],
+			signal_quality, conditioned_envelope, envelope_count,
+			&primary_consensus, &primary_consensus, out_consensus,
+			out_result, &corroborated);
+		if (status == BPMA_TEMPO_FALLBACK_OUT_OF_MEMORY) {
+			return status;
+		}
+		if (corroborated) {
+			return BPMA_TEMPO_FALLBACK_OK;
+		}
 	}
 	float *fused = malloc(envelope_count * sizeof(*fused));
 	float *scratch = malloc(envelope_count * sizeof(*scratch));
@@ -170,25 +206,25 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 		if (!accepted) {
 			const struct bpma_tempo_consensus_result
 				autocorrelation_consensus = fallback_consensus;
-			fourier_consensus =
-				(struct bpma_tempo_consensus_result){0};
-			fourier_result = (struct bpm_result){0};
-			const enum bpma_tempo_fallback_status fourier_status =
-				analyze_fourier_fallback(config, signal_quality,
-					fused, envelope_count,
-					&fourier_consensus, &fourier_result);
-			accepted =
-				fourier_status == BPMA_TEMPO_FALLBACK_OK &&
-				bpma_tempo_fallback_corroborate(&fourier_result,
-					&fourier_consensus, &primary_consensus,
-					&autocorrelation_consensus);
-			if (fourier_status ==
-				BPMA_TEMPO_FALLBACK_OUT_OF_MEMORY) {
-				status = fourier_status;
-			}
-			if (accepted) {
-				fallback_consensus = fourier_consensus;
-				fallback_result = fourier_result;
+			for (size_t index = 0;
+				!accepted &&
+				index < sizeof(corroborators) /
+						sizeof(corroborators[0]);
+				++index) {
+				const enum bpma_tempo_fallback_status
+					corroborator_status = analyze_corroborator(
+						config, corroborators[index],
+						signal_quality, fused,
+						envelope_count,
+						&primary_consensus,
+						&autocorrelation_consensus,
+						&fallback_consensus,
+						&fallback_result, &accepted);
+				if (corroborator_status ==
+					BPMA_TEMPO_FALLBACK_OUT_OF_MEMORY) {
+					status = corroborator_status;
+					break;
+				}
 			}
 		}
 		if (accepted) {
