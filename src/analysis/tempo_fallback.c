@@ -6,7 +6,7 @@
 #include <string.h>
 
 static const double BPMA_TEMPO_CORROBORATION_MAXIMUM_BPM = 180.0;
-static const size_t BPMA_TEMPO_INTERVAL_MINIMUM_REFERENCE_REGIONS = 2;
+static const size_t BPMA_TEMPO_EVENT_MINIMUM_REFERENCE_REGIONS = 2;
 
 static bool tempo_analysis_completed(enum bpma_tempo_status status) {
 	return status == BPMA_TEMPO_OK ||
@@ -77,6 +77,14 @@ static bool consensus_is_related(
 		       BPMA_TEMPO_UNRELATED;
 }
 
+static bool reference_can_corroborate(
+	const struct bpma_tempo_consensus_result *reference,
+	size_t minimum_reference_regions) {
+	return reference->valid &&
+	       reference->agreeing_region_count >= minimum_reference_regions &&
+	       reference->bpm <= BPMA_TEMPO_CORROBORATION_MAXIMUM_BPM;
+}
+
 static const struct bpma_tempo_consensus_result *corroborating_consensus(
 	const struct bpma_tempo_consensus_result *corroborator,
 	const struct bpma_tempo_consensus_result *first_reference,
@@ -121,14 +129,23 @@ static enum bpma_tempo_fallback_status analyze_corroborator(
 	struct bpm_result *out_result, bool *out_accepted) {
 	struct bpma_tempo_consensus_result corroborator_consensus = {0};
 	struct bpm_result corroborator_result = {0};
+	const size_t minimum_reference_regions =
+		periodicity_method == BPMA_TEMPO_ONSET_INTERVAL ||
+				periodicity_method == BPMA_TEMPO_BEAT_GRID
+			? BPMA_TEMPO_EVENT_MINIMUM_REFERENCE_REGIONS
+			: 0;
+	if (minimum_reference_regions > 0 &&
+		!reference_can_corroborate(
+			first_reference, minimum_reference_regions) &&
+		!reference_can_corroborate(
+			second_reference, minimum_reference_regions)) {
+		*out_accepted = false;
+		return BPMA_TEMPO_FALLBACK_OK;
+	}
 	const enum bpma_tempo_fallback_status status =
 		analyze_periodicity_fallback(config, periodicity_method,
 			signal_quality, envelope, count,
 			&corroborator_consensus, &corroborator_result);
-	const size_t minimum_reference_regions =
-		periodicity_method == BPMA_TEMPO_ONSET_INTERVAL
-			? BPMA_TEMPO_INTERVAL_MINIMUM_REFERENCE_REGIONS
-			: 0;
 	*out_accepted = status == BPMA_TEMPO_FALLBACK_OK &&
 			bpma_tempo_fallback_corroborate(&corroborator_result,
 				&corroborator_consensus, first_reference,
@@ -167,6 +184,7 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 	const enum bpma_tempo_periodicity_method corroborators[] = {
 		BPMA_TEMPO_FOURIER,
 		BPMA_TEMPO_ONSET_INTERVAL,
+		BPMA_TEMPO_BEAT_GRID,
 	};
 	for (size_t index = 0;
 		index < sizeof(corroborators) / sizeof(corroborators[0]);

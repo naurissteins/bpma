@@ -58,6 +58,7 @@ bpma_core = static_library(
   'src/analysis/tempo_evidence.c',
   'src/analysis/tempo_fallback.c',
   'src/analysis/tempo_fourier.c',
+  'src/analysis/tempo_grid.c',
   'src/analysis/tempo_harmonic.c',
   'src/analysis/tempo_interval.c',
   'src/analysis/tempo_refine.c',
@@ -176,6 +177,14 @@ tempo_fourier_test = executable(
 )
 
 test('tempo-fourier', tempo_fourier_test, suite: 'analysis')
+
+tempo_grid_test = executable(
+  'tempo-grid-test',
+  'tests/tempo_grid_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('tempo-grid', tempo_grid_test, suite: 'analysis')
 
 tempo_interval_test = executable(
   'tempo-interval-test',
