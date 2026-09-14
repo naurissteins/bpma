@@ -20,11 +20,18 @@ enum bpma_tempo_status {
 	BPMA_TEMPO_INVALID_DATA,
 };
 
+enum bpma_tempo_periodicity_method {
+	BPMA_TEMPO_AUTOCORRELATION = 0,
+	BPMA_TEMPO_FOURIER,
+	BPMA_TEMPO_PERIODICITY_METHOD_COUNT,
+};
+
 struct bpma_tempo_config {
 	uint32_t sample_rate;
 	size_t hop_size;
 	double minimum_bpm;
 	double maximum_bpm;
+	enum bpma_tempo_periodicity_method periodicity_method;
 };
 
 struct bpma_tempo_grid {

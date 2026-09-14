@@ -5,6 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef bool (*bpma_tempo_periodicity_score)(
+	const float *envelope, size_t count, double lag, float *out_score);
+
 struct bpma_tempo_refine_config {
 	const float *envelope;
 	const float *scores;
@@ -15,6 +18,7 @@ struct bpma_tempo_refine_config {
 	uint32_t sample_rate;
 	double minimum_bpm;
 	double maximum_bpm;
+	bpma_tempo_periodicity_score score;
 };
 
 bool bpma_tempo_refine_lag(const struct bpma_tempo_refine_config *config,

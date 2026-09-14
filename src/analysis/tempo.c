@@ -1,5 +1,6 @@
 #include "analysis/tempo.h"
 #include "analysis/tempo_correlation.h"
+#include "analysis/tempo_fourier.h"
 #include "analysis/tempo_harmonic.h"
 #include "analysis/tempo_refine.h"
 
@@ -21,6 +22,7 @@ struct bpma_tempo {
 	size_t candidate_count;
 	size_t selected_candidate_index;
 	bool scored;
+	bpma_tempo_periodicity_score score;
 };
 
 struct tempo_rate {
@@ -75,7 +77,9 @@ enum bpma_tempo_status bpma_tempo_create(
 	if (config->sample_rate == 0 || config->hop_size == 0 ||
 		!isfinite(config->minimum_bpm) ||
 		!isfinite(config->maximum_bpm) || config->minimum_bpm <= 0.0 ||
-		config->maximum_bpm <= config->minimum_bpm) {
+		config->maximum_bpm <= config->minimum_bpm ||
+		(config->periodicity_method != BPMA_TEMPO_AUTOCORRELATION &&
+			config->periodicity_method != BPMA_TEMPO_FOURIER)) {
 		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
 	}
 
@@ -105,6 +109,9 @@ enum bpma_tempo_status bpma_tempo_create(
 	tempo->maximum_lag = bounds.maximum;
 	tempo->score_count = score_count;
 	tempo->sample_rate = config->sample_rate;
+	tempo->score = config->periodicity_method == BPMA_TEMPO_FOURIER
+			       ? bpma_tempo_fourier_score
+			       : bpma_tempo_correlation;
 	*out_tempo = tempo;
 	return BPMA_TEMPO_OK;
 }
@@ -232,6 +239,7 @@ static bool extract_candidates(struct bpma_tempo *tempo, const float *envelope,
 		.sample_rate = tempo->sample_rate,
 		.minimum_bpm = tempo->minimum_bpm,
 		.maximum_bpm = tempo->maximum_bpm,
+		.score = tempo->score,
 	};
 	for (size_t index = 0; index < tempo->score_count; ++index) {
 		if (!is_local_maximum(
@@ -245,8 +253,8 @@ static bool extract_candidates(struct bpma_tempo *tempo, const float *envelope,
 		double bpm = 0.0;
 		if (!bpma_tempo_refine_lag(
 			    &refine_config, index, &refined_lag) ||
-			!bpma_tempo_correlation(envelope, envelope_count,
-				refined_lag, &refined_score) ||
+			!tempo->score(envelope, envelope_count, refined_lag,
+				&refined_score) ||
 			bpma_tempo_lag_to_bpm(tempo, refined_lag, &bpm) !=
 				BPMA_TEMPO_OK ||
 			!isfinite(bpm)) {
@@ -291,9 +299,8 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 
 	for (size_t index = 0; index < tempo->score_count; ++index) {
 		const size_t lag = tempo->minimum_lag + index;
-		if (!bpma_tempo_correlation(conditioned_envelope,
-			    envelope_count, (double)lag,
-			    &tempo->scores[index])) {
+		if (!tempo->score(conditioned_envelope, envelope_count,
+			    (double)lag, &tempo->scores[index])) {
 			return BPMA_TEMPO_INVALID_DATA;
 		}
 	}
@@ -302,7 +309,9 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 	}
 	if (!bpma_tempo_rank_harmonics(tempo->scores, tempo->minimum_lag,
 		    tempo->score_count, tempo->candidates,
-		    tempo->candidate_count, &tempo->selected_candidate_index)) {
+		    tempo->candidate_count,
+		    tempo->score == bpma_tempo_fourier_score,
+		    &tempo->selected_candidate_index)) {
 		return BPMA_TEMPO_INVALID_DATA;
 	}
 	tempo->scored = true;

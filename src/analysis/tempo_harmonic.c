@@ -161,7 +161,7 @@ static bool candidate_precedes(const struct bpma_tempo_candidate *candidate,
 
 bool bpma_tempo_rank_harmonics(const float *scores, size_t first_lag,
 	size_t score_count, struct bpma_tempo_candidate *candidates,
-	size_t candidate_count, size_t *out_selected_index) {
+	size_t candidate_count, bool prefer_prior, size_t *out_selected_index) {
 	if (scores == NULL || score_count == 0 || first_lag == 0 ||
 		first_lag > SIZE_MAX - (score_count - 1) ||
 		candidates == NULL ||
@@ -194,10 +194,11 @@ bool bpma_tempo_rank_harmonics(const float *scores, size_t first_lag,
 		}
 	}
 	const bool use_prior =
-		strongest_harmonic <
-			BPMA_TEMPO_PRIOR_MAXIMUM_HARMONIC_STRENGTH &&
-		candidates[*out_selected_index].bpm >=
-			BPMA_TEMPO_PRIOR_MINIMUM_WINNER_BPM;
+		prefer_prior ||
+		(strongest_harmonic <
+				BPMA_TEMPO_PRIOR_MAXIMUM_HARMONIC_STRENGTH &&
+			candidates[*out_selected_index].bpm >=
+				BPMA_TEMPO_PRIOR_MINIMUM_WINNER_BPM);
 	if (use_prior) {
 		*out_selected_index = 0;
 		for (size_t index = 1; index < candidate_count; ++index) {

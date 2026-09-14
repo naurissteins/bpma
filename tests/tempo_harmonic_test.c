@@ -272,7 +272,7 @@ static void test_weak_fast_candidate_uses_prior(void) {
 	size_t selected = 9;
 
 	expect(bpma_tempo_rank_harmonics(scores, FIRST_LAG, SCORE_COUNT,
-		       candidates, 2, &selected) &&
+		       candidates, 2, false, &selected) &&
 			selected == 0 &&
 			candidates[1].harmonic_score >
 				candidates[0].harmonic_score,
@@ -285,7 +285,7 @@ static void test_weak_fast_candidate_uses_prior(void) {
 	scores[65 - FIRST_LAG] = 0.90F;
 	scores[33 - FIRST_LAG] = 0.85F;
 	expect(bpma_tempo_rank_harmonics(scores, FIRST_LAG, SCORE_COUNT,
-		       candidates, 2, &selected) &&
+		       candidates, 2, false, &selected) &&
 			selected == 1,
 		"strong fast candidate was overridden by the tempo prior");
 }
