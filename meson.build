@@ -57,6 +57,7 @@ bpma_core = static_library(
   'src/analysis/tempo_correlation.c',
   'src/analysis/tempo_evidence.c',
   'src/analysis/tempo_fallback.c',
+  'src/analysis/tempo_fourier.c',
   'src/analysis/tempo_harmonic.c',
   'src/analysis/tempo_refine.c',
   'src/analysis/tempo_region.c',
@@ -166,6 +167,22 @@ tempo_test = executable(
 )
 
 test('tempo', tempo_test, suite: 'analysis')
+
+tempo_fourier_test = executable(
+  'tempo-fourier-test',
+  'tests/tempo_fourier_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('tempo-fourier', tempo_fourier_test, suite: 'analysis')
+
+tempo_fallback_test = executable(
+  'tempo-fallback-test',
+  'tests/tempo_fallback_test.c',
+  dependencies: bpma_core_dependency,
+)
+
+test('tempo-fallback', tempo_fallback_test, suite: 'analysis')
 
 tempo_candidate_test = executable(
   'tempo-candidate-test',

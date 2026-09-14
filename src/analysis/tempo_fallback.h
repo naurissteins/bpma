@@ -6,6 +6,7 @@
 #include "analysis/result.h"
 #include "analysis/tempo_consensus.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 enum bpma_tempo_fallback_status {
@@ -22,5 +23,10 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 	struct bpma_tempo_consensus *consensus,
 	struct bpma_tempo_consensus_result *out_consensus,
 	struct bpm_result *out_result);
+
+bool bpma_tempo_fallback_corroborate(struct bpm_result *result,
+	struct bpma_tempo_consensus_result *fourier,
+	const struct bpma_tempo_consensus_result *first_reference,
+	const struct bpma_tempo_consensus_result *second_reference);
 
 #endif

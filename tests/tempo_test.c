@@ -210,6 +210,13 @@ static void test_invalid_and_insufficient_data(void) {
 		.minimum_bpm = 240.0,
 		.maximum_bpm = 60.0,
 	};
+	const struct bpma_tempo_config invalid_method_config = {
+		.sample_rate = TEST_ENVELOPE_RATE,
+		.hop_size = 1,
+		.minimum_bpm = 60.0,
+		.maximum_bpm = 240.0,
+		.periodicity_method = BPMA_TEMPO_PERIODICITY_METHOD_COUNT,
+	};
 	float too_short[101] = {0};
 	float invalid[102] = {0};
 	struct bpma_tempo *tempo = NULL;
@@ -223,6 +230,9 @@ static void test_invalid_and_insufficient_data(void) {
 	expect(bpma_tempo_create(&invalid_config, &tempo) ==
 			BPMA_TEMPO_UNSUPPORTED_CONFIGURATION,
 		"reversed BPM range was accepted");
+	expect(bpma_tempo_create(&invalid_method_config, &tempo) ==
+			BPMA_TEMPO_UNSUPPORTED_CONFIGURATION,
+		"unknown periodicity method was accepted");
 	expect(bpma_tempo_create(&valid_config, &tempo) == BPMA_TEMPO_OK,
 		"invalid-data tempo creation failed");
 	if (tempo == NULL) {

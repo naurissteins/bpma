@@ -1,7 +1,5 @@
 #include "analysis/tempo_refine.h"
 
-#include "analysis/tempo_correlation.h"
-
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -48,7 +46,7 @@ static bool guard_score(const struct bpma_tempo_refine_config *config,
 	size_t lag, float *out_score) {
 	return lag > 0 && config->envelope_count > lag &&
 	       config->envelope_count - lag >= 2 &&
-	       bpma_tempo_correlation(config->envelope, config->envelope_count,
+	       config->score(config->envelope, config->envelope_count,
 		       (double)lag, out_score);
 }
 
@@ -131,7 +129,7 @@ static bool config_is_valid(const struct bpma_tempo_refine_config *config,
 	       isfinite(config->minimum_bpm) && isfinite(config->maximum_bpm) &&
 	       config->minimum_bpm > 0.0 &&
 	       config->maximum_bpm > config->minimum_bpm &&
-	       score_index < config->score_count;
+	       config->score != NULL && score_index < config->score_count;
 }
 
 bool bpma_tempo_refine_lag(const struct bpma_tempo_refine_config *config,
