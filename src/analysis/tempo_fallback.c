@@ -139,7 +139,9 @@ static enum bpma_tempo_fallback_status analyze_corroborator(
 	const size_t minimum_reference_regions =
 		periodicity_method == BPMA_TEMPO_ONSET_INTERVAL ||
 				periodicity_method == BPMA_TEMPO_BEAT_GRID ||
-				periodicity_method == BPMA_TEMPO_COMB_FILTER
+				periodicity_method == BPMA_TEMPO_COMB_FILTER ||
+				periodicity_method ==
+					BPMA_TEMPO_FOURIER_TEMPOGRAM
 			? BPMA_TEMPO_EVENT_MINIMUM_REFERENCE_REGIONS
 			: 0;
 	if (minimum_reference_regions > 0 &&
@@ -150,7 +152,8 @@ static enum bpma_tempo_fallback_status analyze_corroborator(
 		*out_accepted = false;
 		return BPMA_TEMPO_FALLBACK_OK;
 	}
-	if (periodicity_method == BPMA_TEMPO_COMB_FILTER &&
+	if ((periodicity_method == BPMA_TEMPO_COMB_FILTER ||
+		    periodicity_method == BPMA_TEMPO_FOURIER_TEMPOGRAM) &&
 		!reference_has_broad_agreement(first_reference) &&
 		!reference_has_broad_agreement(second_reference)) {
 		*out_accepted = false;
@@ -195,17 +198,20 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 	const struct bpma_tempo_consensus_result primary_consensus =
 		*out_consensus;
 	bool corroborated = false;
-	const enum bpma_tempo_periodicity_method corroborators[] = {
+	const enum bpma_tempo_periodicity_method full_band_corroborators[] = {
 		BPMA_TEMPO_FOURIER,
 		BPMA_TEMPO_ONSET_INTERVAL,
 		BPMA_TEMPO_BEAT_GRID,
 		BPMA_TEMPO_COMB_FILTER,
+		BPMA_TEMPO_FOURIER_TEMPOGRAM,
 	};
 	for (size_t index = 0;
-		index < sizeof(corroborators) / sizeof(corroborators[0]);
+		index < sizeof(full_band_corroborators) /
+				sizeof(full_band_corroborators[0]);
 		++index) {
-		status = analyze_corroborator(config, corroborators[index],
-			signal_quality, conditioned_envelope, envelope_count,
+		status = analyze_corroborator(config,
+			full_band_corroborators[index], signal_quality,
+			conditioned_envelope, envelope_count,
 			&primary_consensus, &primary_consensus, out_consensus,
 			out_result, &corroborated);
 		if (status == BPMA_TEMPO_FALLBACK_OUT_OF_MEMORY) {
@@ -239,16 +245,21 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 		if (!accepted) {
 			const struct bpma_tempo_consensus_result
 				autocorrelation_consensus = fallback_consensus;
-			const size_t fused_corroborator_count =
-				sizeof(corroborators) /
-					sizeof(corroborators[0]) -
-				1;
+			const enum bpma_tempo_periodicity_method
+				fused_corroborators[] = {
+					BPMA_TEMPO_FOURIER,
+					BPMA_TEMPO_ONSET_INTERVAL,
+					BPMA_TEMPO_BEAT_GRID,
+				};
 			for (size_t index = 0;
-				!accepted && index < fused_corroborator_count;
+				!accepted &&
+				index < sizeof(fused_corroborators) /
+						sizeof(fused_corroborators[0]);
 				++index) {
 				const enum bpma_tempo_fallback_status
 					corroborator_status = analyze_corroborator(
-						config, corroborators[index],
+						config,
+						fused_corroborators[index],
 						signal_quality, fused,
 						envelope_count,
 						&primary_consensus,

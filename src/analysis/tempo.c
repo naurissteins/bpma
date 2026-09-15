@@ -6,6 +6,7 @@
 #include "analysis/tempo_harmonic.h"
 #include "analysis/tempo_interval.h"
 #include "analysis/tempo_refine.h"
+#include "analysis/tempo_tempogram.h"
 
 #include <float.h>
 #include <math.h>
@@ -38,6 +39,21 @@ struct lag_bounds {
 	size_t minimum;
 	size_t maximum;
 };
+
+struct prepared_periodicity {
+	bpma_tempo_prepared_score score;
+	const void *context;
+};
+
+static bool score_grid_context(
+	const void *context, double lag, float *out_score) {
+	return bpma_tempo_grid_score_prepared(context, lag, out_score);
+}
+
+static bool score_tempogram_context(
+	const void *context, double lag, float *out_score) {
+	return bpma_tempo_tempogram_score_prepared(context, lag, out_score);
+}
 
 static long double bpm_to_lag_value(struct tempo_rate rate, double bpm) {
 	const long double envelope_rate =
@@ -87,7 +103,9 @@ enum bpma_tempo_status bpma_tempo_create(
 			config->periodicity_method !=
 				BPMA_TEMPO_ONSET_INTERVAL &&
 			config->periodicity_method != BPMA_TEMPO_BEAT_GRID &&
-			config->periodicity_method != BPMA_TEMPO_COMB_FILTER)) {
+			config->periodicity_method != BPMA_TEMPO_COMB_FILTER &&
+			config->periodicity_method !=
+				BPMA_TEMPO_FOURIER_TEMPOGRAM)) {
 		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
 	}
 
@@ -126,6 +144,8 @@ enum bpma_tempo_status bpma_tempo_create(
 		tempo->score = bpma_tempo_grid_score;
 	} else if (config->periodicity_method == BPMA_TEMPO_COMB_FILTER) {
 		tempo->score = bpma_tempo_comb_score;
+	} else if (config->periodicity_method == BPMA_TEMPO_FOURIER_TEMPOGRAM) {
+		tempo->score = NULL;
 	} else {
 		tempo->score = bpma_tempo_correlation;
 	}
@@ -244,8 +264,7 @@ static void insert_candidate(struct bpma_tempo *tempo,
 }
 
 static bool extract_candidates(struct bpma_tempo *tempo, const float *envelope,
-	size_t envelope_count,
-	const struct bpma_tempo_grid_context *grid_context) {
+	size_t envelope_count, struct prepared_periodicity prepared) {
 	tempo->candidate_count = 0;
 	const struct bpma_tempo_refine_config refine_config = {
 		.envelope = envelope,
@@ -258,6 +277,8 @@ static bool extract_candidates(struct bpma_tempo *tempo, const float *envelope,
 		.minimum_bpm = tempo->minimum_bpm,
 		.maximum_bpm = tempo->maximum_bpm,
 		.score = tempo->score,
+		.prepared_score = prepared.score,
+		.score_context = prepared.context,
 	};
 	for (size_t index = 0; index < tempo->score_count; ++index) {
 		if (!is_local_maximum(
@@ -274,9 +295,9 @@ static bool extract_candidates(struct bpma_tempo *tempo, const float *envelope,
 			return false;
 		}
 		const bool refined_scored =
-			grid_context != NULL
-				? bpma_tempo_grid_score_prepared(grid_context,
-					  refined_lag, &refined_score)
+			prepared.score != NULL
+				? prepared.score(prepared.context, refined_lag,
+					  &refined_score)
 				: tempo->score(envelope, envelope_count,
 					  refined_lag, &refined_score);
 		if (!refined_scored ||
@@ -322,18 +343,40 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 		return BPMA_TEMPO_INVALID_DATA;
 	}
 	struct bpma_tempo_grid_context grid_context = {0};
+	struct bpma_tempo_tempogram_context tempogram_context = {0};
+	struct prepared_periodicity prepared = {0};
 	if (tempo->periodicity_method == BPMA_TEMPO_BEAT_GRID &&
 		!bpma_tempo_grid_prepare(
 			conditioned_envelope, envelope_count, &grid_context)) {
 		return BPMA_TEMPO_INVALID_DATA;
 	}
+	if (tempo->periodicity_method == BPMA_TEMPO_BEAT_GRID) {
+		prepared = (struct prepared_periodicity){
+			.score = score_grid_context,
+			.context = &grid_context,
+		};
+	} else if (tempo->periodicity_method == BPMA_TEMPO_FOURIER_TEMPOGRAM) {
+		if (!bpma_tempo_tempogram_prepare(conditioned_envelope,
+			    envelope_count,
+			    &(const struct bpma_tempo_tempogram_config){
+				    .sample_rate = tempo->sample_rate,
+				    .hop_size = tempo->hop_size,
+			    },
+			    &tempogram_context)) {
+			return BPMA_TEMPO_INVALID_DATA;
+		}
+		prepared = (struct prepared_periodicity){
+			.score = score_tempogram_context,
+			.context = &tempogram_context,
+		};
+	}
 
 	for (size_t index = 0; index < tempo->score_count; ++index) {
 		const size_t lag = tempo->minimum_lag + index;
 		const bool scored =
-			tempo->periodicity_method == BPMA_TEMPO_BEAT_GRID
-				? bpma_tempo_grid_score_prepared(&grid_context,
-					  (double)lag, &tempo->scores[index])
+			prepared.score != NULL
+				? prepared.score(prepared.context, (double)lag,
+					  &tempo->scores[index])
 				: tempo->score(conditioned_envelope,
 					  envelope_count, (double)lag,
 					  &tempo->scores[index]);
@@ -341,16 +384,14 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 			return BPMA_TEMPO_INVALID_DATA;
 		}
 	}
-	if (!extract_candidates(tempo, conditioned_envelope, envelope_count,
-		    tempo->periodicity_method == BPMA_TEMPO_BEAT_GRID
-			    ? &grid_context
-			    : NULL)) {
+	if (!extract_candidates(
+		    tempo, conditioned_envelope, envelope_count, prepared)) {
 		return BPMA_TEMPO_INVALID_DATA;
 	}
 	if (!bpma_tempo_rank_harmonics(tempo->scores, tempo->minimum_lag,
 		    tempo->score_count, tempo->candidates,
 		    tempo->candidate_count,
-		    tempo->score != bpma_tempo_correlation,
+		    tempo->periodicity_method != BPMA_TEMPO_AUTOCORRELATION,
 		    &tempo->selected_candidate_index)) {
 		return BPMA_TEMPO_INVALID_DATA;
 	}

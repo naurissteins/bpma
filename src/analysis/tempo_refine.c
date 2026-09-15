@@ -44,10 +44,15 @@ static double refine_vertex(const struct bpma_tempo_refine_config *config,
 
 static bool guard_score(const struct bpma_tempo_refine_config *config,
 	size_t lag, float *out_score) {
-	return lag > 0 && config->envelope_count > lag &&
-	       config->envelope_count - lag >= 2 &&
-	       config->score(config->envelope, config->envelope_count,
-		       (double)lag, out_score);
+	if (lag == 0 || config->envelope_count <= lag ||
+		config->envelope_count - lag < 2) {
+		return false;
+	}
+	return config->prepared_score != NULL
+		       ? config->prepared_score(
+				 config->score_context, (double)lag, out_score)
+		       : config->score(config->envelope, config->envelope_count,
+				 (double)lag, out_score);
 }
 
 static double refine_minimum_lag(
@@ -129,7 +134,10 @@ static bool config_is_valid(const struct bpma_tempo_refine_config *config,
 	       isfinite(config->minimum_bpm) && isfinite(config->maximum_bpm) &&
 	       config->minimum_bpm > 0.0 &&
 	       config->maximum_bpm > config->minimum_bpm &&
-	       config->score != NULL && score_index < config->score_count;
+	       (config->score != NULL ||
+		       (config->prepared_score != NULL &&
+			       config->score_context != NULL)) &&
+	       score_index < config->score_count;
 }
 
 bool bpma_tempo_refine_lag(const struct bpma_tempo_refine_config *config,
