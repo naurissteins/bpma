@@ -7,6 +7,8 @@
 
 typedef bool (*bpma_tempo_periodicity_score)(
 	const float *envelope, size_t count, double lag, float *out_score);
+typedef bool (*bpma_tempo_prepared_score)(
+	const void *context, double lag, float *out_score);
 
 struct bpma_tempo_refine_config {
 	const float *envelope;
@@ -19,6 +21,8 @@ struct bpma_tempo_refine_config {
 	double minimum_bpm;
 	double maximum_bpm;
 	bpma_tempo_periodicity_score score;
+	bpma_tempo_prepared_score prepared_score;
+	const void *score_context;
 };
 
 bool bpma_tempo_refine_lag(const struct bpma_tempo_refine_config *config,
