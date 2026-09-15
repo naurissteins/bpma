@@ -2,6 +2,7 @@
 /build/
 /build-*/
 /builddir/
+/tests/
 
 /subprojects/*/
 !/subprojects/*.wrap

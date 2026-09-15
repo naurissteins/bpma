@@ -85,6 +85,13 @@ static bool reference_can_corroborate(
 	       reference->bpm <= BPMA_TEMPO_CORROBORATION_MAXIMUM_BPM;
 }
 
+static bool reference_has_broad_agreement(
+	const struct bpma_tempo_consensus_result *reference) {
+	return reference->region_count > 0 &&
+	       reference->agreeing_region_count >=
+		       reference->region_count - reference->region_count / 3;
+}
+
 static const struct bpma_tempo_consensus_result *corroborating_consensus(
 	const struct bpma_tempo_consensus_result *corroborator,
 	const struct bpma_tempo_consensus_result *first_reference,
@@ -131,7 +138,8 @@ static enum bpma_tempo_fallback_status analyze_corroborator(
 	struct bpm_result corroborator_result = {0};
 	const size_t minimum_reference_regions =
 		periodicity_method == BPMA_TEMPO_ONSET_INTERVAL ||
-				periodicity_method == BPMA_TEMPO_BEAT_GRID
+				periodicity_method == BPMA_TEMPO_BEAT_GRID ||
+				periodicity_method == BPMA_TEMPO_COMB_FILTER
 			? BPMA_TEMPO_EVENT_MINIMUM_REFERENCE_REGIONS
 			: 0;
 	if (minimum_reference_regions > 0 &&
@@ -139,6 +147,12 @@ static enum bpma_tempo_fallback_status analyze_corroborator(
 			first_reference, minimum_reference_regions) &&
 		!reference_can_corroborate(
 			second_reference, minimum_reference_regions)) {
+		*out_accepted = false;
+		return BPMA_TEMPO_FALLBACK_OK;
+	}
+	if (periodicity_method == BPMA_TEMPO_COMB_FILTER &&
+		!reference_has_broad_agreement(first_reference) &&
+		!reference_has_broad_agreement(second_reference)) {
 		*out_accepted = false;
 		return BPMA_TEMPO_FALLBACK_OK;
 	}
@@ -185,6 +199,7 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 		BPMA_TEMPO_FOURIER,
 		BPMA_TEMPO_ONSET_INTERVAL,
 		BPMA_TEMPO_BEAT_GRID,
+		BPMA_TEMPO_COMB_FILTER,
 	};
 	for (size_t index = 0;
 		index < sizeof(corroborators) / sizeof(corroborators[0]);
@@ -224,10 +239,12 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 		if (!accepted) {
 			const struct bpma_tempo_consensus_result
 				autocorrelation_consensus = fallback_consensus;
+			const size_t fused_corroborator_count =
+				sizeof(corroborators) /
+					sizeof(corroborators[0]) -
+				1;
 			for (size_t index = 0;
-				!accepted &&
-				index < sizeof(corroborators) /
-						sizeof(corroborators[0]);
+				!accepted && index < fused_corroborator_count;
 				++index) {
 				const enum bpma_tempo_fallback_status
 					corroborator_status = analyze_corroborator(
