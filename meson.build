@@ -65,6 +65,8 @@ bpma_core = static_library(
   'src/analysis/tempo_refine.c',
   'src/analysis/tempo_region.c',
   'src/analysis/tempo_tempogram.c',
+  'src/analysis/tempo_vote.c',
+  'src/analysis/tempo_vote_pair.c',
   'src/audio/downmix.c',
   'src/audio/file.c',
   dependencies: [sndfile_dependency, kissfft_dependency, math_dependency],

@@ -1,6 +1,7 @@
 #include "analysis/tempo_fallback.h"
 
 #include "analysis/onset_fusion.h"
+#include "analysis/tempo_vote_pair.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -223,6 +224,25 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 		if (corroborated) {
 			return BPMA_TEMPO_FALLBACK_OK;
 		}
+	}
+	const struct bpma_tempo_config vote_config = {
+		.sample_rate = config->sample_rate,
+		.hop_size = config->hop_size,
+		.minimum_bpm = BPMA_TEMPO_DEFAULT_MINIMUM_BPM,
+		.maximum_bpm = BPMA_TEMPO_DEFAULT_MAXIMUM_BPM,
+	};
+	const enum bpma_tempo_status vote_status = bpma_tempo_vote_pair_analyze(
+		&vote_config, signal_quality, conditioned_envelope,
+		envelope_count, &primary_consensus, out_consensus, out_result,
+		&corroborated);
+	if (vote_status == BPMA_TEMPO_OUT_OF_MEMORY) {
+		return BPMA_TEMPO_FALLBACK_OUT_OF_MEMORY;
+	}
+	if (vote_status != BPMA_TEMPO_OK) {
+		return BPMA_TEMPO_FALLBACK_INVALID_DATA;
+	}
+	if (corroborated) {
+		return BPMA_TEMPO_FALLBACK_OK;
 	}
 	float *fused = malloc(envelope_count * sizeof(*fused));
 	float *scratch = malloc(envelope_count * sizeof(*scratch));
