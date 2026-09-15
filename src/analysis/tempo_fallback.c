@@ -141,7 +141,9 @@ static enum bpma_tempo_fallback_status analyze_corroborator(
 				periodicity_method == BPMA_TEMPO_BEAT_GRID ||
 				periodicity_method == BPMA_TEMPO_COMB_FILTER ||
 				periodicity_method ==
-					BPMA_TEMPO_FOURIER_TEMPOGRAM
+					BPMA_TEMPO_FOURIER_TEMPOGRAM ||
+				periodicity_method ==
+					BPMA_TEMPO_CORRELATION_TEMPOGRAM
 			? BPMA_TEMPO_EVENT_MINIMUM_REFERENCE_REGIONS
 			: 0;
 	if (minimum_reference_regions > 0 &&
@@ -204,6 +206,7 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 		BPMA_TEMPO_BEAT_GRID,
 		BPMA_TEMPO_COMB_FILTER,
 		BPMA_TEMPO_FOURIER_TEMPOGRAM,
+		BPMA_TEMPO_CORRELATION_TEMPOGRAM,
 	};
 	for (size_t index = 0;
 		index < sizeof(full_band_corroborators) /

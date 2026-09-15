@@ -1,5 +1,7 @@
 #include "analysis/tempo_tempogram.h"
 
+#include "analysis/tempo_correlation.h"
+
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -171,6 +173,29 @@ bool bpma_tempo_tempogram_score_prepared(
 
 	const double score =
 		active_count > 0 ? score_total / (double)active_count : 0.0;
+	if (!isfinite(score) || score < 0.0 || score > 1.0) {
+		return false;
+	}
+	*out_score = (float)score;
+	return true;
+}
+
+bool bpma_tempo_joint_score_prepared(
+	const struct bpma_tempo_tempogram_context *context, double lag,
+	float *out_score) {
+	if (context == NULL || out_score == NULL) {
+		return false;
+	}
+	float correlation = 0.0F;
+	float tempogram = 0.0F;
+	if (!bpma_tempo_correlation(
+		    context->envelope, context->count, lag, &correlation) ||
+		!bpma_tempo_tempogram_score_prepared(
+			context, lag, &tempogram)) {
+		return false;
+	}
+	const double score =
+		sqrt(fmax(0.0, (double)correlation) * (double)tempogram);
 	if (!isfinite(score) || score < 0.0 || score > 1.0) {
 		return false;
 	}

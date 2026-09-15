@@ -26,4 +26,9 @@ bool bpma_tempo_tempogram_score_prepared(
 	const struct bpma_tempo_tempogram_context *context, double lag,
 	float *out_score);
 
+// Retains only lag evidence shared by autocorrelation and local Fourier views
+bool bpma_tempo_joint_score_prepared(
+	const struct bpma_tempo_tempogram_context *context, double lag,
+	float *out_score);
+
 #endif
