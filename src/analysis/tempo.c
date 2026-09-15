@@ -55,6 +55,11 @@ static bool score_tempogram_context(
 	return bpma_tempo_tempogram_score_prepared(context, lag, out_score);
 }
 
+static bool score_joint_context(
+	const void *context, double lag, float *out_score) {
+	return bpma_tempo_joint_score_prepared(context, lag, out_score);
+}
+
 static long double bpm_to_lag_value(struct tempo_rate rate, double bpm) {
 	const long double envelope_rate =
 		(long double)rate.sample_rate / (long double)rate.hop_size;
@@ -105,7 +110,9 @@ enum bpma_tempo_status bpma_tempo_create(
 			config->periodicity_method != BPMA_TEMPO_BEAT_GRID &&
 			config->periodicity_method != BPMA_TEMPO_COMB_FILTER &&
 			config->periodicity_method !=
-				BPMA_TEMPO_FOURIER_TEMPOGRAM)) {
+				BPMA_TEMPO_FOURIER_TEMPOGRAM &&
+			config->periodicity_method !=
+				BPMA_TEMPO_CORRELATION_TEMPOGRAM)) {
 		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
 	}
 
@@ -144,7 +151,9 @@ enum bpma_tempo_status bpma_tempo_create(
 		tempo->score = bpma_tempo_grid_score;
 	} else if (config->periodicity_method == BPMA_TEMPO_COMB_FILTER) {
 		tempo->score = bpma_tempo_comb_score;
-	} else if (config->periodicity_method == BPMA_TEMPO_FOURIER_TEMPOGRAM) {
+	} else if (config->periodicity_method == BPMA_TEMPO_FOURIER_TEMPOGRAM ||
+		   config->periodicity_method ==
+			   BPMA_TEMPO_CORRELATION_TEMPOGRAM) {
 		tempo->score = NULL;
 	} else {
 		tempo->score = bpma_tempo_correlation;
@@ -355,7 +364,9 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 			.score = score_grid_context,
 			.context = &grid_context,
 		};
-	} else if (tempo->periodicity_method == BPMA_TEMPO_FOURIER_TEMPOGRAM) {
+	} else if (tempo->periodicity_method == BPMA_TEMPO_FOURIER_TEMPOGRAM ||
+		   tempo->periodicity_method ==
+			   BPMA_TEMPO_CORRELATION_TEMPOGRAM) {
 		if (!bpma_tempo_tempogram_prepare(conditioned_envelope,
 			    envelope_count,
 			    &(const struct bpma_tempo_tempogram_config){
@@ -366,7 +377,10 @@ enum bpma_tempo_status bpma_tempo_score(struct bpma_tempo *tempo,
 			return BPMA_TEMPO_INVALID_DATA;
 		}
 		prepared = (struct prepared_periodicity){
-			.score = score_tempogram_context,
+			.score = tempo->periodicity_method ==
+						 BPMA_TEMPO_FOURIER_TEMPOGRAM
+					 ? score_tempogram_context
+					 : score_joint_context,
 			.context = &tempogram_context,
 		};
 	}
