@@ -1,4 +1,5 @@
 #include "analysis/tempo.h"
+#include "analysis/tempo_comb.h"
 #include "analysis/tempo_correlation.h"
 #include "analysis/tempo_fourier.h"
 #include "analysis/tempo_grid.h"
@@ -85,7 +86,8 @@ enum bpma_tempo_status bpma_tempo_create(
 			config->periodicity_method != BPMA_TEMPO_FOURIER &&
 			config->periodicity_method !=
 				BPMA_TEMPO_ONSET_INTERVAL &&
-			config->periodicity_method != BPMA_TEMPO_BEAT_GRID)) {
+			config->periodicity_method != BPMA_TEMPO_BEAT_GRID &&
+			config->periodicity_method != BPMA_TEMPO_COMB_FILTER)) {
 		return BPMA_TEMPO_UNSUPPORTED_CONFIGURATION;
 	}
 
@@ -122,6 +124,8 @@ enum bpma_tempo_status bpma_tempo_create(
 		tempo->score = bpma_tempo_interval_score;
 	} else if (config->periodicity_method == BPMA_TEMPO_BEAT_GRID) {
 		tempo->score = bpma_tempo_grid_score;
+	} else if (config->periodicity_method == BPMA_TEMPO_COMB_FILTER) {
+		tempo->score = bpma_tempo_comb_score;
 	} else {
 		tempo->score = bpma_tempo_correlation;
 	}
