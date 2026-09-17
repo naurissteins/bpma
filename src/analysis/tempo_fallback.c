@@ -1,6 +1,7 @@
 #include "analysis/tempo_fallback.h"
 
 #include "analysis/onset_fusion.h"
+#include "analysis/tempo_band_vote.h"
 #include "analysis/tempo_vote_pair.h"
 
 #include <stdlib.h>
@@ -301,6 +302,26 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 			*out_result = fallback_result;
 			memcpy(conditioned_envelope, fused,
 				envelope_count * sizeof(*fused));
+		}
+	}
+	if (status == BPMA_TEMPO_FALLBACK_OK && !out_result->valid) {
+		struct bpma_tempo_band_vote_result band_vote = {0};
+		const enum bpma_tempo_band_vote_status band_status =
+			bpma_tempo_band_vote_analyze(config, onset,
+				conditioned_envelope, envelope_count,
+				&primary_consensus, &band_vote);
+		if (band_status == BPMA_TEMPO_BAND_VOTE_OUT_OF_MEMORY) {
+			status = BPMA_TEMPO_FALLBACK_OUT_OF_MEMORY;
+		} else if (band_status == BPMA_TEMPO_BAND_VOTE_INVALID_DATA) {
+			status = BPMA_TEMPO_FALLBACK_INVALID_DATA;
+		} else if (band_status == BPMA_TEMPO_BAND_VOTE_OK &&
+			   band_vote.valid) {
+			out_consensus->bpm = band_vote.bpm;
+			*out_result = (struct bpm_result){
+				.bpm = band_vote.bpm,
+				.confidence = band_vote.confidence,
+				.valid = true,
+			};
 		}
 	}
 	free(scratch);

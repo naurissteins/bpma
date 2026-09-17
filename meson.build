@@ -53,6 +53,7 @@ bpma_core = static_library(
   'src/analysis/result.c',
   'src/analysis/spectrum.c',
   'src/analysis/tempo.c',
+  'src/analysis/tempo_band_vote.c',
   'src/analysis/tempo_comb.c',
   'src/analysis/tempo_consensus.c',
   'src/analysis/tempo_correlation.c',
