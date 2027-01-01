@@ -36,7 +36,11 @@ bpma --min-bpm 150 --max-bpm 190 song.wav
 | `-V`, `--version` | Show version |
 | `--` | Treat the next argument as a file name |
 
-WAV is the tested format. FLAC, MP3, Ogg and others work if your libsndfile supports them.
+WAV, FLAC, MP3, Ogg Vorbis, Opus and AIFF are tested, and need a libsndfile built with
+support for them. AAC/M4A is not supported. Files can be up to six hours long, at 8 to
+192 kHz.
+
+A five-minute track takes about half a second and 14 MB of memory on a Ryzen 7 5700X.
 
 ## Accuracy
 

@@ -13,6 +13,7 @@ struct bpma_audio_file {
 	SNDFILE *handle;
 	struct bpma_audio_info info;
 	uint64_t frames_read;
+	bool frame_count_is_exact;
 	bool reached_eof;
 	bool read_failed;
 };
@@ -65,6 +66,14 @@ static enum bpma_audio_open_status validate_info(
 	}
 
 	return BPMA_AUDIO_OPEN_OK;
+}
+
+// MPEG lengths can be estimates and streamed files can omit their length
+static bool frame_count_is_exact(const SF_INFO *decoder_info) {
+	const unsigned int container = (unsigned int)decoder_info->format &
+				       (unsigned int)SF_FORMAT_TYPEMASK;
+	return container != (unsigned int)SF_FORMAT_MPEG &&
+	       decoder_info->frames != SF_COUNT_MAX;
 }
 
 static void close_rejected_file(
@@ -122,6 +131,7 @@ enum bpma_audio_open_status bpma_audio_file_open(const char *path,
 	file->info.sample_rate = (uint32_t)decoder_info.samplerate;
 	file->info.channel_count = (uint32_t)decoder_info.channels;
 	file->info.frame_count = (uint64_t)decoder_info.frames;
+	file->frame_count_is_exact = frame_count_is_exact(&decoder_info);
 	*out_file = file;
 	set_error(error, error_capacity, "");
 
@@ -218,7 +228,8 @@ enum bpma_audio_read_status bpma_audio_file_read(struct bpma_audio_file *file,
 	}
 
 	const uint64_t total_frames = file->frames_read + decoded_frames;
-	if (decoded < requested && total_frames < file->info.frame_count) {
+	if (file->frame_count_is_exact && decoded < requested &&
+		total_frames < file->info.frame_count) {
 		file->read_failed = true;
 		set_error(error, error_capacity,
 			"audio file ended before its advertised frame count");

@@ -172,8 +172,11 @@ static enum bpma_spectrum_status calculate_magnitudes(
 		const struct bpma_fft_bin bin = spectrum->fft_bins[fft_bin];
 		const double one_sided_scale =
 			fft_bin == nyquist_bin ? 1.0 : 2.0;
+		const double real = (double)bin.real;
+		const double imaginary = (double)bin.imaginary;
+		// Squared floats cannot overflow a double, so hypot is unneeded
 		const double magnitude =
-			hypot((double)bin.real, (double)bin.imaginary) *
+			sqrt(real * real + imaginary * imaginary) *
 			one_sided_scale;
 		if (!isfinite(magnitude) || magnitude > FLT_MAX) {
 			return BPMA_SPECTRUM_NONFINITE_DATA;
