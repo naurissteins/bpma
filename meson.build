@@ -63,6 +63,7 @@ bpma_core = static_library(
   'src/analysis/tempo_grid.c',
   'src/analysis/tempo_harmonic.c',
   'src/analysis/tempo_interval.c',
+  'src/analysis/tempo_octave.c',
   'src/analysis/tempo_refine.c',
   'src/analysis/tempo_region.c',
   'src/analysis/tempo_sharpen.c',

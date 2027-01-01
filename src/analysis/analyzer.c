@@ -5,6 +5,7 @@
 #include "analysis/spectrum.h"
 #include "analysis/tempo_consensus.h"
 #include "analysis/tempo_fallback.h"
+#include "analysis/tempo_octave.h"
 #include "analysis/tempo_sharpen.h"
 
 #include <stdlib.h>
@@ -301,6 +302,17 @@ enum bpma_analyzer_status bpma_analyzer_finish(struct bpma_analyzer *analyzer) {
 			       : BPMA_ANALYZER_ANALYSIS_FAILED;
 	}
 
+	const enum bpma_tempo_octave_status octave_status =
+		bpma_tempo_octave_select(
+			&config, analyzer->onset, &analyzer->result);
+	if (octave_status != BPMA_TEMPO_OCTAVE_OK) {
+		free(analyzer->conditioned_envelope);
+		analyzer->conditioned_envelope = NULL;
+		analyzer->state = ANALYZER_FAILED;
+		return octave_status == BPMA_TEMPO_OCTAVE_OUT_OF_MEMORY
+			       ? BPMA_ANALYZER_OUT_OF_MEMORY
+			       : BPMA_ANALYZER_ANALYSIS_FAILED;
+	}
 	bpma_tempo_sharpen(&config, analyzer->conditioned_envelope,
 		envelope_count, &analyzer->result);
 
