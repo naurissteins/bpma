@@ -274,7 +274,7 @@ enum bpma_tempo_fallback_status bpma_tempo_fallback_analyze(
 					BPMA_TEMPO_FOURIER,
 					BPMA_TEMPO_ONSET_INTERVAL,
 					BPMA_TEMPO_BEAT_GRID,
-				};
+			};
 			for (size_t index = 0;
 				!accepted &&
 				index < sizeof(fused_corroborators) /

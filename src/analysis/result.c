@@ -22,6 +22,7 @@ static const float BPMA_RESULT_MINIMUM_HARMONIC_STRENGTH = 0.30F;
 static const float BPMA_RESULT_MINIMUM_REGIONAL_AGREEMENT = 0.65F;
 static const float BPMA_RESULT_MINIMUM_CONFIDENCE = 0.60F;
 static const double BPMA_RESULT_MINIMUM_NORMALIZATION_RMS = 1.0e-6;
+static const double BPMA_RESULT_STEPS_PER_BPM = 10.0;
 
 static bool signal_quality_is_valid(const struct bpma_signal_quality *quality) {
 	return isfinite(quality->analyzed_duration_seconds) &&
@@ -158,4 +159,31 @@ enum bpma_result_status bpma_result_evaluate(
 	out_result->bpm = tempo_consensus->bpm;
 	out_result->valid = true;
 	return BPMA_RESULT_OK;
+}
+
+static double published_bpm(double bpm) {
+	return round(bpm * BPMA_RESULT_STEPS_PER_BPM) /
+	       BPMA_RESULT_STEPS_PER_BPM;
+}
+
+bool bpma_result_fit_range(
+	struct bpm_result *result, double minimum_bpm, double maximum_bpm) {
+	if (result == NULL || !result->valid || !isfinite(result->bpm) ||
+		result->bpm <= 0.0 || !isfinite(minimum_bpm) ||
+		!isfinite(maximum_bpm) || minimum_bpm <= 0.0 ||
+		maximum_bpm <= minimum_bpm) {
+		return false;
+	}
+	double bpm = result->bpm;
+	while (published_bpm(bpm) > maximum_bpm) {
+		bpm *= 0.5;
+	}
+	while (published_bpm(bpm) < minimum_bpm) {
+		bpm *= 2.0;
+	}
+	if (published_bpm(bpm) > maximum_bpm) {
+		return false;
+	}
+	result->bpm = published_bpm(bpm);
+	return true;
 }
