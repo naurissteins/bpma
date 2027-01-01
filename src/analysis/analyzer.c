@@ -5,6 +5,7 @@
 #include "analysis/spectrum.h"
 #include "analysis/tempo_consensus.h"
 #include "analysis/tempo_fallback.h"
+#include "analysis/tempo_sharpen.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -299,6 +300,9 @@ enum bpma_analyzer_status bpma_analyzer_finish(struct bpma_analyzer *analyzer) {
 			       ? BPMA_ANALYZER_OUT_OF_MEMORY
 			       : BPMA_ANALYZER_ANALYSIS_FAILED;
 	}
+
+	bpma_tempo_sharpen(&config, analyzer->conditioned_envelope,
+		envelope_count, &analyzer->result);
 
 	analyzer->conditioned_count = envelope_count;
 	analyzer->buffered_samples = 0;
