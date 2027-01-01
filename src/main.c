@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include "analysis/analyzer.h"
+#include "analysis/tempo.h"
 #include "audio/downmix.h"
 #include "audio/file.h"
 
@@ -36,6 +37,13 @@ struct processing_result {
 	enum processing_status status;
 };
 
+struct cli_options {
+	const char *path;
+	double minimum_bpm;
+	double maximum_bpm;
+	bool range_requested;
+};
+
 static void print_error(const char *message) {
 	fputs("bpma: ", stderr);
 	fputs(message, stderr);
@@ -43,12 +51,17 @@ static void print_error(const char *message) {
 }
 
 static void print_help(FILE *stream) {
-	fputs("Usage: bpma [--] FILE\n"
+	fputs("Usage: bpma [--min-bpm BPM] [--max-bpm BPM] [--] FILE\n"
 	      "       bpma [--help | --version]\n"
 	      "\n"
 	      "Estimate the global tempo of an audio file.\n"
 	      "\n"
 	      "On success, print one BPM value to standard output.\n"
+	      "\n"
+	      "  --min-bpm BPM  lowest BPM to report (default 60)\n"
+	      "  --max-bpm BPM  highest BPM to report (default 240)\n"
+	      "\n"
+	      "A range halves or doubles the estimate until it fits.\n"
 	      "Use '--' before a file name that matches an option.\n",
 		stream);
 }
@@ -220,11 +233,11 @@ static int exit_status(enum processing_status status) {
 	return status == PROCESSING_OK ? 0 : BPMA_EXIT_ERROR;
 }
 
-static int analyze_audio_file(const char *path) {
+static int analyze_audio_file(const struct cli_options *options) {
 	struct bpma_audio_file *audio_file = NULL;
 	char error[256] = {0};
-	const enum bpma_audio_open_status open_status =
-		bpma_audio_file_open(path, &audio_file, error, sizeof(error));
+	const enum bpma_audio_open_status open_status = bpma_audio_file_open(
+		options->path, &audio_file, error, sizeof(error));
 
 	if (open_status != BPMA_AUDIO_OPEN_OK) {
 		print_error(
@@ -234,7 +247,7 @@ static int analyze_audio_file(const char *path) {
 			       : BPMA_EXIT_INPUT;
 	}
 
-	const struct processing_result result = process_audio_file(audio_file,
+	struct processing_result result = process_audio_file(audio_file,
 		bpma_audio_file_info(audio_file), error, sizeof(error));
 	const bool closed = bpma_audio_file_close(audio_file);
 	if (!closed) {
@@ -249,6 +262,12 @@ static int analyze_audio_file(const char *path) {
 		print_error(result.message);
 		return exit_status(result.status);
 	}
+	if (options->range_requested &&
+		!bpma_result_fit_range(&result.bpm, options->minimum_bpm,
+			options->maximum_bpm)) {
+		print_error("no reliable tempo fits the requested BPM range");
+		return BPMA_EXIT_NO_TEMPO;
+	}
 
 	if (printf("%.1f\n", result.bpm.bpm) < 0 || fflush(stdout) == EOF) {
 		print_error("could not write tempo result");
@@ -257,12 +276,73 @@ static int analyze_audio_file(const char *path) {
 	return 0;
 }
 
-static const char *parse_file_path(int argc, char *argv[]) {
-	if (argc == 2) {
-		return argv[1];
+// Accepts "NAME VALUE" and "NAME=VALUE", with a NULL value when it is missing
+static bool match_option(
+	const char *name, char *argv[], int *index, const char **out_value) {
+	const char *argument = argv[*index];
+	const size_t length = strlen(name);
+	if (strncmp(argument, name, length) != 0) {
+		return false;
 	}
-	if (argc == 3 && strcmp(argv[1], "--") == 0) {
-		return argv[2];
+	if (argument[length] == '=') {
+		*out_value = &argument[length + 1];
+		return true;
+	}
+	if (argument[length] != '\0') {
+		return false;
+	}
+	*out_value = argv[*index + 1];
+	if (*out_value != NULL) {
+		++*index;
+	}
+	return true;
+}
+
+static bool parse_bpm(const char *value, double *out_bpm) {
+	if (value == NULL) {
+		return false;
+	}
+	char *end = NULL;
+	const double bpm = strtod(value, &end);
+	if (end == value || *end != '\0' || !isfinite(bpm) || bpm <= 0.0) {
+		return false;
+	}
+	*out_bpm = bpm;
+	return true;
+}
+
+// Returns NULL on success or a usage diagnostic
+static const char *parse_options(
+	int argc, char *argv[], struct cli_options *options) {
+	bool options_ended = false;
+	for (int index = 1; index < argc; ++index) {
+		const char *value = NULL;
+		if (!options_ended && strcmp(argv[index], "--") == 0) {
+			options_ended = true;
+		} else if (!options_ended &&
+			   match_option("--min-bpm", argv, &index, &value)) {
+			if (!parse_bpm(value, &options->minimum_bpm)) {
+				return "--min-bpm requires a positive number";
+			}
+			options->range_requested = true;
+		} else if (!options_ended &&
+			   match_option("--max-bpm", argv, &index, &value)) {
+			if (!parse_bpm(value, &options->maximum_bpm)) {
+				return "--max-bpm requires a positive number";
+			}
+			options->range_requested = true;
+		} else if (options->path == NULL) {
+			options->path = argv[index];
+		} else {
+			return "expected one audio file";
+		}
+	}
+	if (options->path == NULL) {
+		return "expected one audio file";
+	}
+	if (options->minimum_bpm >= options->maximum_bpm) {
+		return "minimum BPM must be below maximum BPM "
+		       "(defaults are 60 and 240)";
 	}
 	return NULL;
 }
@@ -286,12 +366,16 @@ int main(int argc, char *argv[]) {
 		return 0;
 	}
 
-	const char *path = parse_file_path(argc, argv);
-	if (path == NULL) {
-		fputs("bpma: expected one audio file\n", stderr);
+	struct cli_options options = {
+		.minimum_bpm = BPMA_TEMPO_DEFAULT_MINIMUM_BPM,
+		.maximum_bpm = BPMA_TEMPO_DEFAULT_MAXIMUM_BPM,
+	};
+	const char *usage_error = parse_options(argc, argv, &options);
+	if (usage_error != NULL) {
+		print_error(usage_error);
 		fputs("Try 'bpma --help' for more information.\n", stderr);
 		return BPMA_EXIT_USAGE;
 	}
 
-	return analyze_audio_file(path);
+	return analyze_audio_file(&options);
 }
